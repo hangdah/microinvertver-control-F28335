@@ -15,6 +15,7 @@
 void Timer1_Init(float Freq, float Period);
 void Timer1_Start(void);
 void Timer1_Freeze(void);
+interrupt void PowerApp_Timer1_IRQn(void);
 interrupt void Timer1_IRQn(void);
 
 

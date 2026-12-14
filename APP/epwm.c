@@ -66,7 +66,6 @@ void EPwm6B_SetCompare(Uint16 val)
 
 void EPWM1_Init(Uint16 tbprd){
 
-    InitEPwm1Gpio();
     EALLOW;
     //初始化时基模块
     //SETUP SYNC
@@ -109,26 +108,27 @@ void EPWM1_Init(Uint16 tbprd){
     EPwm1Regs.TZSEL.bit.OSHT1 = TZ_ENABLE;          // TZ1 will be one shot signal for EPWM1
     EPwm1Regs.TZCTL.bit.TZA = TZ_FORCE_LO;          // 错误事件发生时，强制ePWM1A低状态
     EPwm1Regs.TZCTL.bit.TZB = TZ_FORCE_LO;          // 错误事件发生时，强制ePWM1B低状态
-    EPwm1Regs.TZCLR.all = 0xffff;                   // TZ中断标志位全部清0；
     EPwm1Regs.TZEINT.all = 0;                       // 中断均不使能；
 
-    // ePWM产生SOCA信号 (用于波谷采样)
-    // EPwm1Regs.ETSEL.bit.SOCAEN = 1;        // 使能 ePWM1 的 SOCA 事件
-    // EPwm1Regs.ETSEL.bit.SOCASEL = ET_CTR_ZERO; // <--- BUG修复: 在计数器为0时触发 (波谷)
-    // EPwm1Regs.ETPS.bit.SOCAPRD = ET_1ST;     // 每个事件都触发
-
-    // ePWM产生SOCB信号 (用于波峰采样)
-    // EPwm1Regs.ETSEL.bit.SOCBEN = 1;        // <--- BUG修复: 使能 ePWM1 的 SOCB 事件 (不是SOCAEN)
-    // EPwm1Regs.ETSEL.bit.SOCBSEL = ET_CTR_PRD;  // <--- BUG修复: 在计数器等于周期值时触发 (波峰) (不是SOCASEL)
-    // EPwm1Regs.ETPS.bit.SOCBPRD = ET_1ST;     // <--- BUG修复: 设置SOCB的预分频 (不是SOCAPRD)
-
+    // 先锁存单次关断，再将 GPIO 交给 ePWM，避免初始化期间引脚发波。
+    EPwm1Regs.TZFRC.bit.OST = 1;
     EDIS;
+    InitEPwm1Gpio();
+}
 
+// 时基冻结且 ADC 就绪后调用，每次计数到零只触发一次 SEQ1 转换。
+void EPWM1_ADCTrigger_Init(void)
+{
+    EALLOW;
+    EPwm1Regs.ETSEL.bit.SOCASEL = ET_CTR_ZERO;
+    EPwm1Regs.ETPS.bit.SOCAPRD = ET_1ST;
+    EPwm1Regs.ETCLR.bit.SOCA = 1;
+    EPwm1Regs.ETSEL.bit.SOCAEN = 1;
+    EDIS;
 }
 
 void EPWM2_Init(Uint16 tbprd)
 {
-    InitEPwm2Gpio();
 
     EALLOW;
 
@@ -167,21 +167,12 @@ void EPWM2_Init(Uint16 tbprd)
     EPwm2Regs.TZSEL.bit.OSHT1 = TZ_ENABLE;
     EPwm2Regs.TZCTL.bit.TZA = TZ_FORCE_LO;
     EPwm2Regs.TZCTL.bit.TZB = TZ_FORCE_LO;
-    EPwm2Regs.TZCLR.all = 0xffff;
     EPwm2Regs.TZEINT.all = 0;
 
-    // ADC triggers: SOCA at zero and SOCB at period, as in EPWM1.
-    // EPwm2Regs.ETSEL.bit.SOCAEN = 1;
-    // EPwm2Regs.ETSEL.bit.SOCASEL = ET_CTR_ZERO;
-    // EPwm2Regs.ETPS.bit.SOCAPRD = ET_1ST;
-    // EPwm2Regs.ETSEL.bit.SOCBEN = 1;
-    // EPwm2Regs.ETSEL.bit.SOCBSEL = ET_CTR_PRD;
-    // EPwm2Regs.ETPS.bit.SOCBPRD = ET_1ST;
-
-    // Keep power outputs disabled until this module is explicitly enabled.
+    // 先锁存单次关断，再将 GPIO 交给 ePWM，避免初始化期间引脚发波。
     EPwm2Regs.TZFRC.bit.OST = 1;
-
     EDIS;
+    InitEPwm2Gpio();
 }
 
 void EPWM3_Init(Uint16 tbprd)

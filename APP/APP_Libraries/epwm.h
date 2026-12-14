@@ -12,6 +12,7 @@
 #include "DSP2833x_Examples.h"
 
 void EPWM1_Init(Uint16 tbprd);
+void EPWM1_ADCTrigger_Init(void);
 void EPWM2_Init(Uint16 tbprd);
 // Initialize EPWM3 and EPWM4 with the same tbprd while their time bases are frozen.
 void EPWM3_Init(Uint16 tbprd);

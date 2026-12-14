@@ -1,29 +1,43 @@
-# Boost + LLC + Inverter 开环工程
+# Boost + LLC + Inverter 微型逆变器整机闭环控制工程
 
 ## 项目链接
 
 - 个人主页：[hangdah.github.io](https://hangdah.github.io/)
-- 项目地址：[hangdah/dah_openloop_version2](https://github.com/hangdah/dah_openloop_version2)
+- 项目地址：[hangdah/microinvertver-control-F28335](https://github.com/hangdah/microinvertver-control-F28335)
 
 ## 工程目的
 
-基于 TI TMS320F28335，构建 Boost + LLC + Inverter 三级开环控制工程，用于 PWM 驱动、逆变调制及各功率级联调。
-ePWM1 对应 Boost，ePWM2 对应 LLC，ePWM3/4 对应 Inverter；当前不启用 ADC SOC 和闭环控制。
+基于 TI TMS320F28335，在现有三级开环工程上逐步实现 Boost、LLC 和 Inverter 的整机闭环控制。
+
+**闭环方案待确认**：各级控制目标与分工、反馈信号和标定、控制周期及启停保护策略。
+
+## 当前阶段：初始化与中断框架
+
+时基运行，ePWM1 至 ePWM4 的 A/B 输出均由 Trip-Zone 单次关断（OST）强制为低。禁止逆变器自动启动，不启用 ePWM3 中断。当前没有闭环调节、状态机或软件保护。
+
+| 中断入口 | 触发与周期 | 当前操作 |
+| --- | --- | --- |
+| `ADC_IRQn()` | ePWM1 零点 SOCA → SEQ1 → PIE 1.6，约 160 kHz | 复位 SEQ1、清标志、应答 PIE |
+| `PowerApp_Timer1_IRQn()` | CPU Timer1 → INT13，5 ms | 清除 Timer1 标志 |
+
+每次触发先同步采 A0/B0，再同步采 A1/B1，对应 `AdcRegs.ADCRESULT0` 至 `ADCRESULT3`。未绑定物理量。SOCB 和 SEQ2 中断关闭。原 `adc_isr()` 与 `Timer1_IRQn()` 保留但不挂载。
 
 ## 软件架构
 
 ```text
 main.c                       程序入口
-└─ APP/power_app.c           系统初始化、功率级启动和前台调度
-   ├─ APP/epwm_openloop.c    ePWM1/2 共用开环实现，分别管理 Boost 和 LLC
-   └─ APP/inverter.c         ePWM3/4 逆变调制、正弦查表和更新中断
+└─ APP/power_app.c           系统初始化、时基和中断启动、后台任务
+   ├─ APP/epwm_drive.c       ePWM1/2 共用驱动，分别管理 Boost 和 LLC
+   ├─ APP/inverter.c         ePWM3/4 初始化及正弦表生成
+   ├─ APP/adc.c              SEQ1 配置和快速中断入口
+   └─ APP/timer1.c           Timer1 配置和慢速中断入口
 APP/epwm.c                   底层 ePWM 外设配置
 APP/APP_Libraries/           模块头文件与句柄定义
 DSP2833x_Librsries/          芯片支持代码、启动代码和链接文件
 ```
 
 主流程依次调用 `PowerApp_Init()`、`PowerApp_Start()`，随后循环执行 `PowerApp_BackgroundTask()`。
-ePWM1/2 直接启动；逆变器由 ePWM3 中断更新，确认同步事件到达且默认 100 ms 等待时间满足后启动 SPWM。
+后台任务暂时留空，不轮询占空比或解除输出封锁。
 
 ## ePWM 时基与载波相位同步
 
@@ -35,11 +49,11 @@ ePWM1/2 直接启动；逆变器由 ePWM3 中断更新，确认同步事件到�
 
 `PowerApp_Start()` 按以下顺序执行：
 
-1. 请求启动已初始化的 Boost 和 LLC，逆变器继续保持封锁。
+1. 检查三级初始化状态和四路 OST。任一异常则重新封锁输出并返回。
 2. 调用 `EPWM_TimeBase_Start()`，将 `TBCLKSYNC` 置 1，启动所有 ePWM 时基。
 3. 向 ePWM2/3/4 的 `TBSTS.SYNCI` 写 1，清除旧同步事件锁存标志。
 4. 调用一次 `EPWM_SoftwareSync()`，通过 `EPwm1Regs.TBCTL.bit.SWFSYNC = 1` 发出软件同步脉冲。
-5. 开放全局中断，由 ePWM3 零点中断累计逆变器启动等待次数。
+5. 启动 Timer1 并开放全局中断，保持功率输出封锁。
 
 软件同步仅在启动流程中调用一次，不在 PWM ISR 中周期调用。ePWM1/2 的相位装载均禁用，同步脉冲不重装 Boost、LLC 的计数器；这两个不同频率的功率级继续按各自周期运行。
 
@@ -56,20 +70,16 @@ ePWM1/2 直接启动；逆变器由 ePWM3 中断更新，确认同步事件到�
 
 ePWM3/ePWM4 使用相同的 `TBPRD` 和 TBCLK 分频。同步后，ePWM3 从零点向上计数，ePWM4 从周期峰值向下计数，建立约半个载波周期的相位差；50 kHz 载波下对应约 10 μs。当前载波相位固定为这一配置，两种调制模式仍分别使用原有的正弦表格式和比较值更新算法。
 
-`Inverter_BackgroundTask()` 检查 ePWM2/3/4 的 `TBSTS.SYNCI`。任一路同步事件尚未到达时，逆变器继续保持封锁；全部到达且 `StartupTicks >= StartupDelayTicks`、`AutoStart` 有效时，才从正弦表起点解除 ePWM3/4 的 OST 封锁。该检查在前台执行，不阻塞 ISR。
-
 ### 验证状态
 
-同步修改保留了原有 GPIO、频率计算、比较值更新、AQ、死区和 Trip-Zone 配置，ADC SOC 仍关闭。相关代码已通过 TI C2000 编译和链接，尚未完成硬件相位验证。
-
-`TBSTS.SYNCI` 表示同步事件已到达，不代表输出波形相位已实测合格。上板时需确认各级频率，并在固定相同 CMPA 条件下检查 ePWM3A/ePWM4A 的占空比及约 180° 载波相位差。ePWM3 路径比 ePWM4 多经过 ePWM2 一级，可能存在很小的固定传播延迟；应先实测，再判断是否需要补偿，当前未修改 CMPA 或 TBPHS 作延迟补偿。
+已用 TI C2000 22.6.1.LTS 和 `F28335.cmd` 编译链接。板上尚需验证启动瞬间及持续运行时各输出保持封锁、ADC 中断周期约 6.25 μs、Timer1 周期约 5 ms，确认无漏采。当前不能通过功率输出引脚观察载波相位。
 
 ## 句柄结构
 
 | 功率级 | 句柄类型 | 获取接口 |
 | --- | --- | --- |
-| Boost | `EPWMOpenLoopController` | `GetEPWM1OpenLoopHandle()` |
-| LLC | `EPWMOpenLoopController` | `GetEPWM2OpenLoopHandle()` |
+| Boost | `EPWMDriveController` | `GetEPWM1DriveHandle()` |
+| LLC | `EPWMDriveController` | `GetEPWM2DriveHandle()` |
 | Inverter | `InverterController` | `GetInverterHandle()` |
 
 句柄采用静态存储，通过指针传递，不使用动态内存。ePWM1/2 各有独立对象，ePWM3/4 共用一个逆变器对象。
@@ -82,4 +92,4 @@ ePWM3/ePWM4 使用相同的 `TBPRD` 和 TBCLK 分频。同步后，ePWM3 从零�
 | `State` | 初始化和运行状态；ePWM1/2 另含在线给定 `Duty` |
 | `SineTable` | 仅逆变器具有，保存 1000 点正弦表 |
 
-`Config` 在初始化时应用；ePWM1/2 运行时通过 `State.Duty` 或占空比设置接口调节输出。
+`Config` 在初始化时应用；保留 `EPWM1_SetDuty()` 和 `EPWM2_SetDuty()`，当前主流程不调用。

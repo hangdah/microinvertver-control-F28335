@@ -1,6 +1,6 @@
 /**
  * @file    main.c
- * @brief   三级功率级开环应用入口，分别使用 ePWM1 至 ePWM4。
+ * @brief   整机初始化与中断入口，功率输出保持封锁。
  * @author  dah
  */
 
@@ -18,11 +18,11 @@
 
 void main(void)
 {
-    PowerApp_Init();
-    PowerApp_Start();
+    PowerApp_Init();                 // 初始化系统、功率级、ADC 和定时器。
+    PowerApp_Start();                // 启动时基、采样和定时器中断。
 
     for (;;)
     {
-        PowerApp_BackgroundTask();
+        PowerApp_BackgroundTask();   // 预留后台任务。
     }
 }

@@ -10,13 +10,13 @@
 #include "function.h" // 包含模块化后的头文件
 
 // --- 模块化重构核心 ---
-// Legacy EPWM1 handle is defined in function.c; this ISR is not enabled by the application.
+// 旧 Boost 中断使用此句柄，当前定时器中断不访问它。
 extern EPWM1Controller* GetEPWM1Handle(void);
 // ----------------------
 
 #pragma CODE_SECTION(Timer1_IRQn, ".TI.ramfunc")
 
-// Timer1_Init 函数保持不变
+// 初始化 CPU Timer1，等待应用层统一启动。
 void Timer1_Init(float Freq, float Period)          // Freq: CPU 时钟频率，单位是 MHz; Period: 定时器周期，单位是 μs
 {
     EALLOW;                                         // 允许访问受保护寄存器
@@ -24,7 +24,7 @@ void Timer1_Init(float Freq, float Period)          // Freq: CPU 时钟频率，
     EDIS;                                           // 禁止访问受保护寄存器
 
     EALLOW;                                         // 允许访问受保护寄存器
-    PieVectTable.XINT13 = &Timer1_IRQn;             // 设置Timer1中断服务函数
+    PieVectTable.XINT13 = &PowerApp_Timer1_IRQn;    // 直接使用 CPU INT13，不经过 PIE 分组。
     EDIS;                                           // 禁止访问受保护寄存器
 
     CpuTimer1.RegsAddr = &CpuTimer1Regs;            // 关联Timer1硬件寄存器
@@ -53,6 +53,27 @@ void Timer1_Freeze(void)
     CpuTimer1Regs.TCR.bit.TSS = 1;                  // 停止并冻结Timer1计数器
 }
 
+/**
+ * @brief 整机慢速中断，当前仅清除定时器中断标志。
+ */
+#pragma CODE_SECTION(PowerApp_Timer1_IRQn, ".TI.ramfunc")
+interrupt void PowerApp_Timer1_IRQn(void)
+{
+    // 1. 系统状态机
+
+    // 2. 慢速保护检测
+
+    // 3. 慢速控制环计算
+
+    // 4. MPPT 算法
+
+    // 5. 其他周期性任务
+
+    // 6. 清除 Timer1 中断标志，CPU INT13 无需应答 PIE。
+    CpuTimer1Regs.TCR.bit.TIF = 1;
+}
+
+// 保留原 Boost 状态机中断，当前不挂载。
 interrupt void Timer1_IRQn(void)
 {
 

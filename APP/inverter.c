@@ -58,12 +58,12 @@ InverterController *GetInverterHandle(void)
 }
 
 /**
- * @brief                    根据 Config 初始化逆变器 PWM、正弦表和更新中断。
+ * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，禁用更新中断。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   1：初始化成功；0：句柄或配置无效。
  * @note                     调用前须关闭中断并冻结时基；使用当前 Config，不恢复默认值。
  * @note                     空句柄返回 0；自建句柄须在初始化及中断运行期间始终有效。
- * @note                     成功后仍封锁输出，前台按 StartupDelayTicks 判断启动时机。
+ * @note                     成功后仍封锁输出，禁止自动启动。
  */
 Uint16 Inverter_Init(InverterController *p)
 {
@@ -87,7 +87,7 @@ Uint16 Inverter_Init(InverterController *p)
     Inverter_GenerateSineTable(p);                              // 准备正弦表，再按主模块、从模块顺序配置硬件。
     Inverter_EPWM3_Init(p);
     Inverter_EPWM4_Init(p);
-    Inverter_Disable(p);                                        // 底层初始化会清 Trip 标志，因此再次封锁后提交各模式的初始比较值。
+    Inverter_Disable(p);                                        // 保持输出封锁，提交各模式的初始比较值。
 
     if (p->PWM.ModulationMode == INVERTER_MODULATION_UNIPOLAR)
     {
@@ -98,8 +98,8 @@ Uint16 Inverter_Init(InverterController *p)
         Inverter_UpdatePWM(p, 0.5f);
     }
 
-    p->State.Initialized = 1U;                                  // 标记初始化完成并允许等待计时，此处不立即使能功率输出。
-    p->State.AutoStart = 1U;
+    p->State.Initialized = 1U;                                  // 初始化完成，保留原查表逻辑但不启动。
+    p->State.AutoStart = 0U;
     return 1U;
 }
 
@@ -178,15 +178,13 @@ static Uint16 Inverter_PWMValues_Init(InverterController *p)
 }
 
 /**
- * @brief                    配置逆变主模块 ePWM3 及查表更新中断。
+ * @brief                    配置逆变主模块 ePWM3，关闭查表更新中断。
  * @param[in] p              逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     读取已生效参数，配置周期更新中断，不开放 CPU 全局中断。
+ * @note                     保留载波时基及同步配置，不注册 ePWM3 中断。
  */
 static void Inverter_EPWM3_Init(InverterController *p)
 {
-    InitEPwm3Gpio();                                            // 配置 ePWM3A/ePWM3B 对应的 GPIO 复用。
-
     EALLOW;
 
     // 时基：ePWM3 经 ePWM2 接收一次性同步脉冲，不产生周期同步信号。
@@ -228,22 +226,16 @@ static void Inverter_EPWM3_Init(InverterController *p)
     EPwm3Regs.TZSEL.bit.OSHT1 = TZ_ENABLE;
     EPwm3Regs.TZCTL.bit.TZA = TZ_FORCE_LO;
     EPwm3Regs.TZCTL.bit.TZB = TZ_FORCE_LO;
-    EPwm3Regs.TZCLR.all = 0xffff;
     EPwm3Regs.TZEINT.all = 0;
-    EPwm3Regs.TZFRC.bit.OST = 1;                               // 初始化期间封锁输出，等待逆变器启动逻辑解除。
+    EPwm3Regs.TZFRC.bit.OST = 1;                               // 切换 GPIO 复用前锁存关断。
 
-    EPwm3Regs.ETSEL.bit.SOCAEN = 0;                             // 本工程不使用 ePWM 触发 ADC。
+    EPwm3Regs.ETSEL.bit.SOCAEN = 0;                             // 只有 ePWM1 触发 ADC。
     EPwm3Regs.ETSEL.bit.SOCBEN = 0;
     EPwm3Regs.ETSEL.bit.INTEN = 0;
-    PieVectTable.EPWM3_INT = &Inverter_EPWM3_ISR;               // 登记 ISR 地址；以后由硬件触发 CPU 执行，无需在 main 中直接调用。
-    EPwm3Regs.ETSEL.bit.INTSEL = ET_CTR_ZERO;                   // 每个载波周期零点触发一次中断，清旧标志后再使能。
-    EPwm3Regs.ETPS.bit.INTPRD = ET_1ST;
     EPwm3Regs.ETCLR.bit.INT = 1;
-    EPwm3Regs.ETSEL.bit.INTEN = 1;
-    // 打开 PIE 第 3 组第 3 路，全局中断稍后由 PowerApp_Start 开放。
-    PieCtrlRegs.PIEIER3.bit.INTx3 = 1;
+    PieCtrlRegs.PIEIER3.bit.INTx3 = 0;
     EDIS;
-    IER |= M_INT3;                                              // 允许 CPU 响应第 3 组中断，保留其他组的使能设置。
+    InitEPwm3Gpio();                                            // 配置 ePWM3A/ePWM3B 对应的 GPIO 复用。
 }
 
 /**
@@ -254,8 +246,6 @@ static void Inverter_EPWM3_Init(InverterController *p)
  */
 static void Inverter_EPWM4_Init(InverterController *p)
 {
-    InitEPwm4Gpio();                                            // 配置 ePWM4A/ePWM4B 对应的 GPIO 复用。
-
     EALLOW;
 
     // 时基：ePWM4 直接接收 ePWM1 的一次性同步脉冲，不向后转发。
@@ -298,14 +288,14 @@ static void Inverter_EPWM4_Init(InverterController *p)
     EPwm4Regs.TZSEL.bit.OSHT1 = TZ_ENABLE;
     EPwm4Regs.TZCTL.bit.TZA = TZ_FORCE_LO;
     EPwm4Regs.TZCTL.bit.TZB = TZ_FORCE_LO;
-    EPwm4Regs.TZCLR.all = 0xffff;
     EPwm4Regs.TZEINT.all = 0;
-    EPwm4Regs.TZFRC.bit.OST = 1;                               // 初始化期间封锁输出，等待逆变器启动逻辑解除。
+    EPwm4Regs.TZFRC.bit.OST = 1;                               // 切换 GPIO 复用前锁存关断。
 
-    EPwm4Regs.ETSEL.bit.SOCAEN = 0;                             // 从模块不触发 ADC，也不重复产生更新中断，统一由 ePWM3 调度。
+    EPwm4Regs.ETSEL.bit.SOCAEN = 0;                             // 从模块不触发 ADC 或更新中断。
     EPwm4Regs.ETSEL.bit.SOCBEN = 0;
     EPwm4Regs.ETSEL.bit.INTEN = 0;
     EDIS;
+    InitEPwm4Gpio();                                            // 配置 ePWM4A/ePWM4B 对应的 GPIO 复用。
 }
 
 /**
@@ -333,7 +323,7 @@ void Inverter_Disable(InverterController *p)
  * @brief                    等待启动计数满足条件后，从正弦表起点启动逆变器。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     由主循环调用，不逐点更新 SPWM；主动停机后不自动重启。
+ * @note                     保留原开环启动逻辑，当前主循环不调用。
  */
 void Inverter_BackgroundTask(InverterController *p)
 {

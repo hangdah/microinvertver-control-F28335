@@ -6,23 +6,25 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-TI C2000 (TMS320F28335) **Boost + LLC + Inverter 三级开环工程**（`dah_openloop_version2`），由原 Boost 模板 `dah_boost_template` 改造。CCS 12.8.0，TI CGT 22.6.1.LTS，COFF 格式，FPU32 硬件浮点。
+TI C2000 (TMS320F28335) **Boost + LLC + Inverter 整机闭环控制工程**（`dah_microinverter_version1`），由原 Boost 模板 `dah_boost_template` 改造。CCS 12.8.0，TI CGT 22.6.1.LTS，COFF 格式，FPU32 硬件浮点。
 
-**当前主流程为三级开环发波。** `main.c -> PowerApp_Init() -> PowerApp_Start()` 初始化全部四路 ePWM；ePWM1（Boost）和 ePWM2（LLC）直接启动，ePWM3/4（Inverter）等待约 100 ms 后自动启动查表 SPWM。前台循环调用 `PowerApp_BackgroundTask()` 更新 ePWM1/2 占空比并处理逆变启动；不启动 ADC、Timer、PI/SMC 或旧状态机。
+**当前主流程为初始化与中断框架。** `main.c -> PowerApp_Init() -> PowerApp_Start()` 初始化四路 ePWM 并启动时基。A/B 输出均由 OST 封锁，前台任务留空。仅启用以下两个中断，均未接入控制算法。
 
-- 默认给定：ePWM1 为 160 kHz、ePWM2 为 300 kHz，两路均为 50% 占空比和 100 ns 双沿死区。
-- ePWM1/2 默认配置在 `APP/epwm_openloop.c` 的两个静态 `EPWMOpenLoopController` 初值中，获取接口为 `GetEPWM1OpenLoopHandle()` / `GetEPWM2OpenLoopHandle()`；初始占空比使用 `Config.Duty`，在线给定使用 `State.Duty`，也保留两路 `SetDuty()` 包装接口。
-- 逆变移植依据为 `inverter.md`，实现为 `APP/inverter.c` / `inverter.h`。ePWM3/4 为 50 kHz，正弦 50 Hz、1000 点、M=0.78，死区分别沿用 0.3 μs / 5 μs。
+- `ADC_IRQn()` 由 ePWM1 零点 SOCA 触发 SEQ1 转换完成后进入（PIE 1.6，约 160 kHz）。依次同步采 A0/B0、A1/B1，结果 0 至 3 不绑定物理量。关闭 SOCB 和 SEQ2 中断。
+- `PowerApp_Timer1_IRQn()` 由 CPU Timer1 每 5 ms 触发（INT13），当前仅清除中断标志。
+- 默认配置为 ePWM1 160 kHz、24%、200 ns 双沿死区，ePWM2 300 kHz、50%、100 ns 双沿死区。
+- ePWM1/2 默认配置在 `APP/epwm_drive.c` 的两个静态 `EPWMDriveController` 初值中，获取接口为 `GetEPWM1DriveHandle()` / `GetEPWM2DriveHandle()`；初始占空比使用 `Config.Duty`，在线给定使用 `State.Duty`，也保留两路 `SetDuty()` 包装接口。
+- 逆变移植依据为 `inverter.md`，实现为 `APP/inverter.c` / `inverter.h`。ePWM3/4 为 50 kHz，正弦 50 Hz、1000 点、M=0.78，死区均为 0.3 μs。
 - 逆变器统一使用 `InverterController`，通过 `GetInverterHandle()` 获取当前对象。`Config` 为待应用配置，`PWM` 为计算结果及生效参数，`State` 为共享状态，`SineTable` 为查表数据。默认值集中在 `inverter.c` 的静态对象初值中；应用层说明使用中文注释。
-- ePWM3 零点中断 `Inverter_EPWM3_ISR()` 作为 50 kHz 更新节拍；累计 5000 次后由 `Inverter_BackgroundTask()` 解封逆变输出。所有 SOCA/SOCB 保持禁用，不复制文档中的 ADC 触发链路。
+- 保留 `Inverter_EPWM3_ISR()` 和 `Inverter_BackgroundTask()`，当前不挂载 ePWM3 中断，不启用自动启动。
 - 普通单极性模式用 ePWM4 的 `AQCSFRC.CSFA` 明确建立固定桥臂电平，零点影子装载；不能将 TBPRD+1 比较值等同于主动置高。倍频模式清除 AQ 强制。
 - `Inverter_Init(p)`、`Inverter_Disable(p)` 和 `Inverter_BackgroundTask(p)` 均显式传入句柄；ISR 使用初始化时绑定的同一对象。初始化失败返回 0 并保持逆变关断，具体状态见 `p->State.Initialized`。此逻辑不代表外部 TZ1 引脚已验证或完整三级保护已完成。
 - `boost_app.c/.h` 已更名为 `power_app.c/.h`。原模板算法保留，其句柄更名为 `EPWM1Controller` / `GetEPWM1Handle()`，定义在 `function.c`；当前主流程不使用该句柄。
 
-## 三级开环实施约束
+## 整机闭环实施约束
 
-- ePWM1/2 独立开环输出，ePWM3/4 使用 `Config.ModulationMode` 选择两种配套 SPWM 模式；不再使用模式选择宏。修改配置后须冻结时基、关闭中断并重新初始化，不能仅改运行中的配置而使载波与表值不一致。
-- 三级运行目标为开环给定，PI/SMC/MPPT 不参与反馈调节；保留采样观测、启动条件判断和故障保护能力。
+- ePWM1/2 独立配置，ePWM3/4 使用 `Config.ModulationMode` 选择两种配套 SPWM 模式；不再使用模式选择宏。修改配置后须冻结时基、关闭中断并重新初始化，不能仅改运行中的配置而使载波与表值不一致。
+- 当前主流程未接入 PI/SMC/MPPT。实施整机闭环前，先确认各级控制分工、反馈信号、采样时序和控制周期。
 - 编写驱动前，先确认 `README.md` 中列出的桥型、资源分配、有效电平、频率、死区、调制方式、启停条件和故障输入，不自行指定新增功率级参数。
 - 沿用 `main.c -> APP/power_app.c` 的入口结构，两路参数和使能操作使用 ePWM 命名。
 - 现有 `PWM_Enable()` / `PWM_Disable()` 仅控制 ePWM1。新增 LLC/Inverter 时必须覆盖各级输出的初始化关断、正常启停和故障联动关断。
@@ -32,9 +34,9 @@ TI C2000 (TMS320F28335) **Boost + LLC + Inverter 三级开环工程**（`dah_ope
 ## 构建与调试
 
 - **IDE**: Code Composer Studio 12.8.0，通过 **File > Import > CCS Projects** 导入仓库
-- **CCS 项目名**: `dah_openloop_version2`（见当前 `.project`）。旧模板名和旧启动配置不代表当前工程名称
+- **CCS 项目名**: `dah_microinverter_version1`（见当前 `.project`）。旧模板名和旧启动配置不代表当前工程名称
 - **编译器**: TI C2000 CGT 22.6.1.LTS (`D:/apps/ccstudio/ccs/tools/compiler/ti-cgt-c2000_22.6.1.LTS`)
-- **输出**: CCS 重新生成构建文件后应为 `Debug/dah_openloop_version2.out`（`${ProjName}.out`）；旧产物可能仍使用 `dah_boost_template` 名称
+- **输出**: CCS 重新生成构建文件后应为 `Debug/dah_microinverter_version1.out`（`${ProjName}.out`）；旧产物可能仍使用 `dah_boost_template` 名称
 - **调试器**: XDS100v1 USB JTAG (`targetConfigs/TMS320F28335.ccxml`，注意是 v1 不是 v2)
 - **构建**: CCS 中执行 **Project > Build Project**，或在 CCS 编译环境中执行 `gmake -C Debug all`（依赖 CCS 生成的 makefile，不手动修改生成文件）
 
@@ -62,7 +64,7 @@ TI C2000 (TMS320F28335) **Boost + LLC + Inverter 三级开环工程**（`dah_ope
 | `AdcValues` | 采样值：`IL`(电感电流)、`Vout`(输出电压)、`Vin`(输入电压)、`Iout`(输出电流) + 标定系数 |
 | `ControlValues` | 控制信号：`V_Loop`/`I_Loop` (`PIController`)、`I_SMC_Loop`/`V_SMC_Loop` (`SMController`)、`V_Ref`/`I_Ref`/`u`、占空比限幅 |
 
-`APP/function.c` 中定义静态实例 `epwm1_controller`，通过 `GetEPWM1Handle()` 供旧中断服务函数访问（adc.c, timer0.c, timer1.c）；这些中断不由当前应用初始化或使能。
+`APP/function.c` 中定义静态实例 `epwm1_controller`，通过 `GetEPWM1Handle()` 供旧中断服务函数访问（adc.c, timer0.c, timer1.c）；旧中断函数均未挂载。
 
 ### 控制策略
 
@@ -87,9 +89,9 @@ TI C2000 (TMS320F28335) **Boost + LLC + Inverter 三级开环工程**（`dah_ope
 - 每个 PI 环的参数和状态封装在 `PIController` 结构体中（`ctr.V_Loop` / `ctr.I_Loop`）
 - `PWM_Update()`: 将 `u` 写入 `EPwm1Regs.CMPA.half.CMPA`（CMPA = TBPRD × duty）
 
-**SMC 滑模控制器**：现有代码包含电流内环和电压外环实现，入口为 `APP/function.c` 中的 `SMC_Init()`、`SMC_Reset()`、`SMC_Compute()` 等函数。尚未进行硬件验证，本次三级开环目标不使用这些算法。
+**SMC 滑模控制器**：现有代码包含电流内环和电压外环实现，入口为 `APP/function.c` 中的 `SMC_Init()`、`SMC_Reset()`、`SMC_Compute()` 等函数。尚未进行硬件验证，当前主流程未调用这些算法。
 
-**双点采样** (ePWM 触发 ADC):
+**原模板双点采样（未启用）** (ePWM 触发 ADC):
 - 谷值采样: SEQ1, SOCA 在 TBCTR=0 触发 → `Process_Valley_Samples()`（读 RESULT0-3）
 - 峰值采样: SEQ2, SOCB 在 TBCTR=PRD 触发 → `Process_Peak_Samples()`（读 RESULT4-7）
 - **两个 SEQ 中断都会完整执行 采样 → `Control_Loop_Compute()` → `PWM_Update()`**，即每个 PWM 周期快速环跑 2 次
@@ -107,7 +109,7 @@ TI C2000 (TMS320F28335) **Boost + LLC + Inverter 三级开环工程**（`dah_ope
 
 `Vin` 和 `Iout` 当前均从 ADC 结果计算，标定系数非零；是否正确对应实际传感器仍需硬件验证。`Process_Peak_Samples()` 的 `Iout` 使用 `Vout_Gain/Vout_Offset`，与谷值路径的电流标定不一致；本次仅记录，未修改源码。
 
-### 中断系统架构
+### 原模板中断系统架构（未挂载）
 
 | 中断源 | PIE/CPU | 周期 | 功能 |
 |--------|---------|------|------|
@@ -117,7 +119,7 @@ TI C2000 (TMS320F28335) **Boost + LLC + Inverter 三级开环工程**（`dah_ope
 
 中断优先级: ADC (CPU INT1) > Timer1 (CPU INT13)
 
-**重要**: Timer1 ISR 中 `SlowP(p)` 被注释，当前执行 `State_M(p)`，软件保护 OCP/OVP/UVP 未周期检测。后续接入保护前需确认采样、阈值、延时和全级关断路径，不能仅取消注释就视为完成保护。
+**重要**: 旧 Timer1 ISR 中 `SlowP(p)` 被注释，保留 `State_M(p)` 调用，软件保护 OCP/OVP/UVP 未周期检测。后续接入保护前需确认采样、阈值、延时和全级关断路径，不能仅取消注释就视为完成保护。
 
 ### 状态机
 
@@ -152,9 +154,9 @@ Init → Wait(1.5s延时) → Rise(参考斜坡) → Run(正常运行) → Err(�
 
 - **MPPT** (`APP/mppt.c` + `mppt.h`): 扰动观察法 (P&O) 数据结构和函数，**未集成**到 Boost 控制环路
 - **exit** (`APP/exit.c`): XINT1 外部中断/按键初始化（GPIO12），main.c 未调用
-- **LED** (`APP/led.c` + `led.h`): GPIO64-68 (LED5-1) 与 GPIO10-11 (LED6-7)；Timer1 ISR 中 LED1 每 5ms 翻转，SCI 发送完成后翻转 LED6
+- **LED** (`APP/led.c` + `led.h`): GPIO64-68 (LED5-1) 与 GPIO10-11 (LED6-7)；原模板 Timer1 ISR 中 LED1 每 5ms 翻转，SCI 发送完成后翻转 LED6
 
-### 原模板关键参数速查（非当前开环默认值）
+### 原模板关键参数速查（非当前默认值）
 
 - CPU 频率: 150MHz；PWM 频率: 20kHz（TBPRD = 150e6/(2×20e3) = 3750，增减计数模式）
 - 目标电压 V_TARGET: 24V；占空比范围: [0.1, 0.7]
@@ -167,19 +169,19 @@ Init → Wait(1.5s延时) → Rise(参考斜坡) → Run(正常运行) → Err(�
 
 ```
 main.c
- └── power_app.h → 应用初始化、发波启动和占空比调参接口
+ └── power_app.h → 应用初始化、时基及中断启动接口
 
 power_app.c
  ├── power_app.h → 系统与三级功率级调度接口
- ├── epwm_openloop.h → ePWM1/2 独立句柄的初始化、使能和前台调参
- ├── inverter.h → 逆变初始化、前台启动和 ePWM3 中断
+ ├── epwm_drive.h → ePWM1/2 独立句柄的初始化、使能和前台调参
+ ├── inverter.h → 逆变初始化，禁用自动启动和 ePWM3 中断
  └── epwm.h     → 共用时基冻结与启动
 
-epwm_openloop.c → ePWM1/2 共用开环实现，调用 EPWM1_Init() / EPWM2_Init()
+epwm_drive.c → ePWM1/2 共用驱动，调用 EPWM1_Init() / EPWM2_Init()
 
-inverter.c → 正弦表、EPWM3_Init() / EPWM4_Init()、逆变延时启动及开环更新
+inverter.c → 正弦表、Inverter_EPWM3_Init() / Inverter_EPWM4_Init()
 
-adc.c / timer0.c / timer1.c  → 通过 GetEPWM1Handle() 获取 EPWM1Controller 指针（未启用）
+adc.c / timer1.c → ADC_IRQn() / PowerApp_Timer1_IRQn()，原 Boost 中断保留但未挂载
 function.c → 保留的原控制逻辑 (PI/SMC/保护/状态机/PWM更新)，不参与当前主流程
 exit.c     → XINT1 外部中断 (未使用)
 ```

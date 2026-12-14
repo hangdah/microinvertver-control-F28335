@@ -1,16 +1,22 @@
 /*
  * power_app.c
  *
- * 三级功率级应用入口：系统初始化、ePWM1/2 占空比调节与逆变器调度。
+ * 三级功率级应用入口：初始化功率级、ADC 和定时器，保持输出封锁。
  */
 
 #include "power_app.h"
 #include "epwm.h"
 #include "inverter.h"
+#include "adc.h"
+#include "timer1.h"
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
 #include <stdint.h>
 #include <string.h>
+
+// Timer1 的配置单位分别为 MHz 和微秒，时钟参数应与系统实际配置一致。
+#define POWER_APP_CPU_FREQ_MHZ      150.0f
+#define POWER_APP_TIMER1_PERIOD_US  5000.0f
 
 extern Uint16 RamfuncsLoadStart;                                // 链接文件提供的 Flash 装载起始地址。
 extern Uint16 RamfuncsLoadSize;                                 // 链接文件提供的 RAM 函数搬运长度。
@@ -20,7 +26,7 @@ static void MCU_Init(void);
 static void Interrupt_Init(void);
 
 /**
- * @brief                    初始化系统和三个功率级，并保持输出封锁。
+ * @brief                    初始化系统、三个功率级、ADC 和 Timer1，并保持输出封锁。
  * @return                   无。
  * @note                     冻结时基后初始化各级；参数和状态由各自的独立句柄管理。
  * @note                     初始 Config 须在调用前设置，本函数不恢复默认参数；结果见各级 State.Initialized。
@@ -29,25 +35,39 @@ void PowerApp_Init(void)
 {
     MCU_Init();                                                 // 准备系统时钟和 RAM 运行函数。
     EPWM_TimeBase_Freeze();                                     // 冻结时基，避免配置过程中发波。
-    Interrupt_Init();                                           // 重置中断，供逆变器注册 ePWM3 更新中断。
+    Interrupt_Init();                                           // 重置中断，随后绑定 ADC 和 Timer1 入口。
 
-    EPWMOpenLoop_Init(GetEPWM1OpenLoopHandle());                // 读取 Boost 配置并初始化，保持输出封锁。
-    EPWMOpenLoop_Init(GetEPWM2OpenLoopHandle());                // 读取 LLC 配置并初始化，保持输出封锁。
-    Inverter_Init(GetInverterHandle());                         // 初始化逆变器及正弦表，结果见 State.Initialized。
+    EPWMDrive_Init(GetEPWM1DriveHandle());                      // Boost 和 LLC 仅初始化，不解除输出封锁。
+    EPWMDrive_Init(GetEPWM2DriveHandle());
+    Inverter_Init(GetInverterHandle());                         // 保留正弦表，禁止逆变器自动启动。
+
+    ADC_Init();                                                 // 先准备 SEQ1 和中断入口，再配置触发源。
+    EPWM1_ADCTrigger_Init();                                    // 时基仍冻结，此时不会开始转换。
+    Timer1_Init(POWER_APP_CPU_FREQ_MHZ, POWER_APP_TIMER1_PERIOD_US);
 }
 
 /**
- * @brief                    启动已初始化的 ePWM1/2、全局时基和中断。
+ * @brief                    启动全局时基、ADC 采样和 Timer1 中断。
  * @return                   无。
- * @note                     逆变器由自身等待逻辑解除封锁。
+ * @note                     各级初始化成功且四路 OST 均已锁存时才启动，不解除输出封锁。
  * @note                     保留现有 TZ1 配置，外部故障输入通路仍需实测。
  */
 void PowerApp_Start(void)
 {
-    EPWMOpenLoop_Start(GetEPWM1OpenLoopHandle());               // 请求启动 Boost，初始化失败时保持关断。
-    EPWMOpenLoop_Start(GetEPWM2OpenLoopHandle());               // 请求启动 LLC，初始化失败时保持关断。
+    // 各级配置或输出封锁异常时，不启动时基、采样和定时器。
+    if ((GetEPWM1DriveHandle()->State.Initialized == 0U) ||
+        (GetEPWM2DriveHandle()->State.Initialized == 0U) ||
+        (GetInverterHandle()->State.Initialized == 0U) ||
+        (EPwm1Regs.TZFLG.bit.OST == 0U) || (EPwm2Regs.TZFLG.bit.OST == 0U) ||
+        (EPwm3Regs.TZFLG.bit.OST == 0U) || (EPwm4Regs.TZFLG.bit.OST == 0U))
+    {
+        EPWMDrive_Disable(GetEPWM1DriveHandle());
+        EPWMDrive_Disable(GetEPWM2DriveHandle());
+        Inverter_Disable(GetInverterHandle());
+        return;
+    }
 
-    EPWM_TimeBase_Start();                                      // 启动全局时基，逆变器继续等待延时启动。
+    EPWM_TimeBase_Start();                                      // 允许 ePWM1 在零点触发采样，保持四路 OST。
 
     // 清除旧同步事件锁存，再由 ePWM1 发出一次同步脉冲。
     EALLOW;
@@ -55,22 +75,21 @@ void PowerApp_Start(void)
     EPwm3Regs.TBSTS.bit.SYNCI = 1;
     EPwm4Regs.TBSTS.bit.SYNCI = 1;
     EDIS;
-    EPWM_SoftwareSync();                                        // 逆变器前台确认同步完成后才允许解除封锁。
+    EPWM_SoftwareSync();                                        // 仅同步载波，不启动逆变器。
+    Timer1_Start();                                             // 清除定时器旧标志，重新装载并开始计时。
 
     EINT;                                                       // 开放已配置的中断。
     ERTM;                                                       // 允许实时调试。
 }
 
 /**
- * @brief                    调度 ePWM1/2 在线占空比更新和逆变器延时启动。
+ * @brief                    预留整机后台任务。
  * @return                   无。
  * @note                     在主循环中持续调用，不执行闭环控制或逐点生成 SPWM。
  */
 void PowerApp_BackgroundTask(void)
 {
-    EPWMOpenLoop_BackgroundTask(GetEPWM1OpenLoopHandle());      // 采集 Boost 的 State.Duty 并检查 Trip 状态。
-    EPWMOpenLoop_BackgroundTask(GetEPWM2OpenLoopHandle());      // 采集 LLC 的 State.Duty 并检查 Trip 状态。
-    Inverter_BackgroundTask(GetInverterHandle());               // 管理延时启动，逐点查表由 ePWM3 ISR 完成。
+    // 预留非实时任务，当前不更新占空比或启动功率输出。
 }
 
 /**
@@ -94,14 +113,14 @@ static void MCU_Init(void)
 /**
  * @brief                    初始化 PIE 和 CPU 中断基础设施。
  * @return                   无。
- * @note                     各功率级随后注册自身需要的中断。
+ * @note                     仅由 ADC 和 Timer1 注册应用中断。
  */
 static void Interrupt_Init(void)
 {
     InitPieCtrl();                                              // 初始化 PIE，清理旧使能和待处理请求。
     IER = 0x0000;                                               // 清除 CPU 中断使能。
     IFR = 0x0000;                                               // 清除 CPU 中断标志。
-    InitPieVectTable();                                         // 装载默认 ISR，各功率级随后绑定自身入口。
+    InitPieVectTable();                                         // 装载默认 ISR，随后由各外设绑定入口。
 
     // 应答所有 PIE 分组，此处不开放 CPU 全局中断。
     EALLOW;

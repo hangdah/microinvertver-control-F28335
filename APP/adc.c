@@ -14,58 +14,69 @@
 #include "DSP2833x_Examples.h"
 
 // --- 模块化重构核心 ---
-// Legacy EPWM1 handle is defined in function.c; this ISR is not enabled by the application.
+// 旧 Boost 中断使用此句柄，当前 ADC 中断不访问它。
 // 这使得本文件可以安全地访问到主控制器句柄
 extern EPWM1Controller* GetEPWM1Handle(void);
 // ----------------------
 
 
-// ADC_Init 函数保持不变，因为你要求不修改初始化代码
+/**
+ * @brief 配置同步采样和 SEQ1 完成中断，调用时 ePWM 时基须冻结。
+ * @note  每次 ePWM1 零点依次采两对输入，暂不绑定电压、电流等物理量。
+ */
 void ADC_Init(void)
 {
-
-    // 1. 核心ADC寄存器配置
-    InitAdc();
+    InitAdc();                                                  // 校准 ADC，等待基准和模拟电路稳定。
 
     EALLOW;
-
-    // 2. 配置ADC时钟
+    AdcRegs.ADCTRL2.all = 0;                                    // 配置期间关闭触发和中断，SEQ2 保持禁用。
     AdcRegs.ADCTRL3.bit.ADCCLKPS = ADC_MODCLK;
+    AdcRegs.ADCTRL1.bit.CPS = 0;                                // HSPCLK 为 75 MHz，六分频后 ADCCLK 为 12.5 MHz。
+    AdcRegs.ADCTRL1.bit.ACQ_PS = 7;                             // 采样窗口为 8 个 ADCCLK 周期。
+    AdcRegs.ADCTRL1.bit.SEQ_CASC = 0;                           // 双排序器独立运行，只使用 SEQ1。
+    AdcRegs.ADCTRL1.bit.CONT_RUN = 0;                           // 每次触发只执行一轮序列。
+    AdcRegs.ADCTRL3.bit.SMODE_SEL = 1;                          // 每一步同步采样 A、B 两路。
 
-    // 3. 配置中断向量表
-    PieVectTable.ADCINT = &adc_isr;
-    PieCtrlRegs.PIEIER1.bit.INTx6 = 1;
-    IER |= M_INT1;
+    AdcRegs.ADCMAXCONV.bit.MAX_CONV1 = 1;                       // 两步转换，共四个结果。
+    AdcRegs.ADCCHSELSEQ1.bit.CONV00 = 0;                        // A0、B0 对应 ADCRESULT0、ADCRESULT1。
+    AdcRegs.ADCCHSELSEQ1.bit.CONV01 = 1;                        // A1、B1 对应 ADCRESULT2、ADCRESULT3。
 
-    // 4. 设置转换模式
-    AdcRegs.ADCTRL1.bit.SEQ_CASC    = 0;    // 0: 双排序器模式，SEQ1和SEQ2独立运行; 1：级联模式，SEQ1和SEQ2组成一个16状态排序器
-    AdcRegs.ADCTRL1.bit.CONT_RUN    = 0;    // Continuous Run。0 = 单次运行模式。ADC排序器只在收到触发信号时运行一次。1 = 连续运行模式。ADC排序器完成一次转换后会立即自动开始下一次，忽略触发信号。
-    AdcRegs.ADCTRL1.bit.ACQ_PS      = 7;    // Acquisition (Sample) Window Prescaler。采样时间 = (ACQ_PS + 1) * ADCCLK周期。
-    AdcRegs.ADCTRL3.bit.SMODE_SEL   = 1;    // 0 = 顺序采样模式 (Sequential Sampling Mode)。1 = 同步采样模式 (Simultaneous Sampling Mode)
-
-    // 5. 配置 SEQ1 (由 ePWM_SOCA 触发)
-    AdcRegs.ADCMAXCONV.bit.MAX_CONV1 = 0x3;
-    AdcRegs.ADCCHSELSEQ1.bit.CONV00  = 0x0;
-    AdcRegs.ADCCHSELSEQ1.bit.CONV01  = 0x1;
-    AdcRegs.ADCCHSELSEQ1.bit.CONV02  = 0x8;
-    AdcRegs.ADCCHSELSEQ1.bit.CONV03  = 0x9;
-
-    // 6. 配置 SEQ2 (由 ePWM_SOCB 触发)
-    AdcRegs.ADCMAXCONV.bit.MAX_CONV2 = 0x3;
-    AdcRegs.ADCCHSELSEQ2.bit.CONV04  = 0x0;
-    AdcRegs.ADCCHSELSEQ2.bit.CONV05  = 0x1;
-    AdcRegs.ADCCHSELSEQ2.bit.CONV06  = 0x8;
-    AdcRegs.ADCCHSELSEQ2.bit.CONV07  = 0x9;
-
-    // 7. 设置触发源和中断使能
-    AdcRegs.ADCTRL2.bit.EPWM_SOCA_SEQ1 = 1; // 0: 禁止ePWM SOCA触发SEQ1; 1: 允许ePWM SOCA触发SEQ1
-    AdcRegs.ADCTRL2.bit.INT_ENA_SEQ1   = 1; // 0: 禁止SEQ1向CPU请求中断;   1: 允许SEQ1向CPU请求中断
-    AdcRegs.ADCTRL2.bit.EPWM_SOCB_SEQ2 = 1; // 0: 禁止ePWM SOCB触发SEQ2; 1: 允许ePWM SOCB触发SEQ2
-    AdcRegs.ADCTRL2.bit.INT_ENA_SEQ2   = 1; // 0: 禁止SEQ2向CPU请求中断;   1: 允许SEQ2向CPU请求中断
-
+    AdcRegs.ADCTRL2.bit.RST_SEQ1 = 1;
+    AdcRegs.ADCST.bit.INT_SEQ1_CLR = 1;
+    AdcRegs.ADCST.bit.INT_SEQ2_CLR = 1;
+    PieVectTable.ADCINT = &ADC_IRQn;
+    AdcRegs.ADCTRL2.bit.INT_MOD_SEQ1 = 0;                       // 每轮序列结束均请求一次中断。
+    AdcRegs.ADCTRL2.bit.INT_ENA_SEQ1 = 1;
+    AdcRegs.ADCTRL2.bit.EPWM_SOCA_SEQ1 = 1;
     EDIS;
+
+    PieCtrlRegs.PIEIER1.bit.INTx6 = 1;                          // ADCINT 对应 PIE 第 1 组第 6 路。
+    IER |= M_INT1;
 }
 
+/**
+ * @brief ADC 快速中断，当前仅复位排序器并应答中断。
+ */
+#pragma CODE_SECTION(ADC_IRQn, ".TI.ramfunc")
+interrupt void ADC_IRQn(void)
+{
+    // 1. 读取 ADCRESULT0 至 ADCRESULT3
+
+    // 2. 采样数据处理
+
+    // 3. 快速控制环计算
+
+    // 4. 更新 PWM 比较值
+
+    // 5. 复位排序器，确保下次从 CONV00 和 ADCRESULT0 开始。
+    AdcRegs.ADCTRL2.bit.RST_SEQ1 = 1;
+    AdcRegs.ADCST.bit.INT_SEQ1_CLR = 1;
+
+    // 6. 应答 PIE 第 1 组中断。
+    PieCtrlRegs.PIEACK.all = PIEACK_GROUP1;
+}
+
+// 保留原 Boost 双点采样中断，当前不挂载。
 #pragma CODE_SECTION(adc_isr, ".TI.ramfunc")
 interrupt void adc_isr(void)
 {

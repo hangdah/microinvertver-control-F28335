@@ -77,12 +77,12 @@ typedef struct
 InverterController *GetInverterHandle(void);
 
 /**
- * @brief                    根据 Config 初始化逆变器 PWM、正弦表和更新中断。
+ * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，禁用更新中断。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   1：初始化成功；0：句柄或配置无效。
  * @note                     调用前须关闭中断并冻结时基；使用当前 Config，不恢复默认值。
  * @note                     空句柄返回 0；自建句柄须在初始化及中断运行期间始终有效。
- * @note                     成功后仍封锁输出，前台按 StartupDelayTicks 判断启动时机。
+ * @note                     成功后仍封锁输出，禁止自动启动。
  */
 Uint16 Inverter_Init(InverterController *p);
 
@@ -98,7 +98,7 @@ void Inverter_Disable(InverterController *p);
  * @brief                    等待启动计数满足条件后，从正弦表起点启动逆变器。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     由主循环调用，不逐点更新 SPWM；主动停机后不自动重启。
+ * @note                     保留原开环启动逻辑，当前主循环不调用。
  */
 void Inverter_BackgroundTask(InverterController *p);
 

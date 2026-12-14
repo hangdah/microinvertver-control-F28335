@@ -1,51 +1,51 @@
 /*
- * epwm_openloop.c
- * ePWM1/ePWM2 的共用开环实现：参数换算、发波使能与在线占空比更新。
+ * epwm_drive.c
+ * ePWM1/ePWM2 的共用驱动实现：参数换算、发波使能与在线占空比更新。
  */
 
-#include "epwm_openloop.h"
+#include "epwm_drive.h"
 #include "epwm.h"
 
 // 默认值在程序装载时建立；重新初始化会使用当前 Config，不会恢复这些初值。
-static EPWMOpenLoopController epwm1_openloop_controller =
+static EPWMDriveController epwm1_drive_controller =
 {
-    EPWM_OPEN_LOOP_1,
+    EPWM_DRIVE_1,
     {150000000.0f, 160000.0f, 0.24f, 0.2f},                      // CPU Hz、PWM Hz、占空比、死区 us
     {0},
     {0.0f, 0U, 0U}
 };
 
-static EPWMOpenLoopController epwm2_openloop_controller =
+static EPWMDriveController epwm2_drive_controller =
 {
-    EPWM_OPEN_LOOP_2,
+    EPWM_DRIVE_2,
     {150000000.0f, 300000.0f, 0.5f, 0.1f},                      // CPU Hz、PWM Hz、占空比、死区 us
     {0},
     {0.0f, 0U, 0U}
 };
 
-static volatile struct EPWM_REGS *EPWMOpenLoop_GetRegs(EPWMOpenLoopController *p);
-static Uint16 EPWMOpenLoop_PWMValues_Init(EPWMOpenLoopController *p);
+static volatile struct EPWM_REGS *EPWMDrive_GetRegs(EPWMDriveController *p);
+static Uint16 EPWMDrive_PWMValues_Init(EPWMDriveController *p);
 static Uint16 DutyToCompare(float duty, Uint16 tbprd, Uint16 *compare);
-static Uint16 EPWMOpenLoop_ApplyDuty(EPWMOpenLoopController *p, float duty);
+static Uint16 EPWMDrive_ApplyDuty(EPWMDriveController *p, float duty);
 
 /**
- * @brief                    获取 Boost 的静态开环句柄。
- * @return                   Boost 的静态开环句柄。
+ * @brief                    获取 Boost 的静态驱动句柄。
+ * @return                   Boost 的静态驱动句柄。
  * @note                     两个静态对象分别管理 ePWM1/ePWM2，无动态内存分配；本函数不执行初始化。
  */
-EPWMOpenLoopController *GetEPWM1OpenLoopHandle(void)
+EPWMDriveController *GetEPWM1DriveHandle(void)
 {
-    return &epwm1_openloop_controller;                          // 返回同一个静态对象，供配置、初始化和前台任务共享。
+    return &epwm1_drive_controller;                             // 返回同一个静态对象，供配置、初始化和前台任务共享。
 }
 
 /**
- * @brief                    获取 LLC 的静态开环句柄。
- * @return                   LLC 的静态开环句柄。
+ * @brief                    获取 LLC 的静态驱动句柄。
+ * @return                   LLC 的静态驱动句柄。
  * @note                     不执行硬件初始化。
  */
-EPWMOpenLoopController *GetEPWM2OpenLoopHandle(void)
+EPWMDriveController *GetEPWM2DriveHandle(void)
 {
-    return &epwm2_openloop_controller;                          // ePWM2 拥有独立配置和状态，不与 ePWM1 共用对象。
+    return &epwm2_drive_controller;                             // ePWM2 拥有独立配置和状态，不与 ePWM1 共用对象。
 }
 
 /**
@@ -54,7 +54,7 @@ EPWMOpenLoopController *GetEPWM2OpenLoopHandle(void)
  * @return                   对应的寄存器地址；空句柄或不支持的模块返回空指针。
  * @note                     仅允许访问 ePWM1/ePWM2，避免误写逆变器使用的 ePWM3/ePWM4。
  */
-static volatile struct EPWM_REGS *EPWMOpenLoop_GetRegs(EPWMOpenLoopController *p)
+static volatile struct EPWM_REGS *EPWMDrive_GetRegs(EPWMDriveController *p)
 {
     // 空句柄或不支持的 Module 均返回空地址，调用方据此拒绝操作。
     if (p == 0)
@@ -64,8 +64,8 @@ static volatile struct EPWM_REGS *EPWMOpenLoop_GetRegs(EPWMOpenLoopController *p
     // 这里只选择寄存器地址，不修改外设配置。
     switch (p->Module)
     {
-        case EPWM_OPEN_LOOP_1: return &EPwm1Regs;
-        case EPWM_OPEN_LOOP_2: return &EPwm2Regs;
+        case EPWM_DRIVE_1: return &EPwm1Regs;
+        case EPWM_DRIVE_2: return &EPwm2Regs;
         default: return 0;
     }
 }
@@ -77,24 +77,24 @@ static volatile struct EPWM_REGS *EPWMOpenLoop_GetRegs(EPWMOpenLoopController *p
  * @note                     调用前须关闭中断并冻结时基；初始化后仍保持输出封锁，不开始发波。
  * @note                     初始化失败时不允许启动该路输出。
  */
-Uint16 EPWMOpenLoop_Init(EPWMOpenLoopController *p)
+Uint16 EPWMDrive_Init(EPWMDriveController *p)
 {
-    volatile struct EPWM_REGS *regs = EPWMOpenLoop_GetRegs(p);
+    volatile struct EPWM_REGS *regs = EPWMDrive_GetRegs(p);
 
     if (regs == 0)
     {
         return 0U;
     }
-    EPWMOpenLoop_Disable(p);                                    // 先封锁输出并清除旧成功标志，配置校验失败时不会继续启动。
+    EPWMDrive_Disable(p);                                       // 先封锁输出并清除旧成功标志，配置校验失败时不会继续启动。
     p->State.Initialized = 0U;
     // 换算函数在此处实际执行，周期、比较值和死区结果保存在 PWM 中。
-    if (EPWMOpenLoop_PWMValues_Init(p) == 0U)
+    if (EPWMDrive_PWMValues_Init(p) == 0U)
     {
         return 0U;
     }
 
     // 按硬件归属配置 GPIO、计数模式、AQ、死区模式和 TZ 动作。
-    if (p->Module == EPWM_OPEN_LOOP_1)
+    if (p->Module == EPWM_DRIVE_1)
     {
         EPWM1_Init(p->PWM.TBPRD);
     }
@@ -103,14 +103,14 @@ Uint16 EPWMOpenLoop_Init(EPWMOpenLoopController *p)
         EPWM2_Init(p->PWM.TBPRD);
     }
 
-    // 底层初始化可能清除 Trip，故再次封锁输出后再装载比较值和死区。
+    // 保持输出封锁，装载比较值和死区。
     EALLOW;
     regs->TZFRC.bit.OST = 1;
     regs->CMPA.half.CMPA = p->PWM.Compare;
     regs->CMPB = p->PWM.Compare;
     regs->DBRED = p->PWM.DeadTime;
     regs->DBFED = p->PWM.DeadTime;
-    regs->ETSEL.bit.SOCAEN = 0;                                 // 本路不产生 ADC SOC 或 ePWM 中断，在线更新由前台完成。
+    regs->ETSEL.bit.SOCAEN = 0;                                 // 先关闭触发，待 ADC 初始化完成后再单独启用 ePWM1 SOCA。
     regs->ETSEL.bit.SOCBEN = 0;
     regs->ETSEL.bit.INTEN = 0;
     EDIS;
@@ -127,7 +127,7 @@ Uint16 EPWMOpenLoop_Init(EPWMOpenLoopController *p)
  * @note                     Config 为输入，PWM 为输出；本函数不写硬件。
  * @note                     周期和死区仅初始化时换算，在线占空比使用已生效的 TBPRD。
  */
-static Uint16 EPWMOpenLoop_PWMValues_Init(EPWMOpenLoopController *p)
+static Uint16 EPWMDrive_PWMValues_Init(EPWMDriveController *p)
 {
     float period;
     float deadTime;
@@ -171,9 +171,9 @@ static Uint16 EPWMOpenLoop_PWMValues_Init(EPWMOpenLoopController *p)
  * @return                   1：已提交使能请求；0：句柄无效或未初始化。
  * @note                     仅提交使能请求，不启动全局时基。
  */
-Uint16 EPWMOpenLoop_Start(EPWMOpenLoopController *p)
+Uint16 EPWMDrive_Start(EPWMDriveController *p)
 {
-    volatile struct EPWM_REGS *regs = EPWMOpenLoop_GetRegs(p);
+    volatile struct EPWM_REGS *regs = EPWMDrive_GetRegs(p);
 
     if ((regs == 0) || (p->State.Initialized == 0U))
     {
@@ -191,11 +191,11 @@ Uint16 EPWMOpenLoop_Start(EPWMOpenLoopController *p)
  * @brief                    封锁句柄对应的输出。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     保留参数和时基；恢复输出须显式调用 EPWMOpenLoop_Start。
+ * @note                     保留参数和时基；恢复输出须显式调用 EPWMDrive_Start。
  */
-void EPWMOpenLoop_Disable(EPWMOpenLoopController *p)
+void EPWMDrive_Disable(EPWMDriveController *p)
 {
-    volatile struct EPWM_REGS *regs = EPWMOpenLoop_GetRegs(p);
+    volatile struct EPWM_REGS *regs = EPWMDrive_GetRegs(p);
 
     if (regs == 0)
     {
@@ -214,9 +214,9 @@ void EPWMOpenLoop_Disable(EPWMOpenLoopController *p)
  * @return                   无。
  * @note                     在主循环中调用，不会自动解除输出封锁。
  */
-void EPWMOpenLoop_BackgroundTask(EPWMOpenLoopController *p)
+void EPWMDrive_BackgroundTask(EPWMDriveController *p)
 {
-    volatile struct EPWM_REGS *regs = EPWMOpenLoop_GetRegs(p);
+    volatile struct EPWM_REGS *regs = EPWMDrive_GetRegs(p);
 
     if ((regs == 0) || (p->State.Initialized == 0U))
     {
@@ -225,10 +225,10 @@ void EPWMOpenLoop_BackgroundTask(EPWMOpenLoopController *p)
     // 发现运行中 Trip 后清除软件使能标志，保留停机状态。
     if ((p->State.Running != 0U) && (regs->TZFLG.bit.OST != 0U))
     {
-        EPWMOpenLoop_Disable(p);
+        EPWMDrive_Disable(p);
         return;
     }
-    EPWMOpenLoop_ApplyDuty(p, p->State.Duty);                   // 只读取调试给定，避免轮询回写覆盖调试器刚提交的新值。
+    EPWMDrive_ApplyDuty(p, p->State.Duty);                      // 只读取调试给定，避免轮询回写覆盖调试器刚提交的新值。
 }
 
 /**
@@ -239,10 +239,10 @@ void EPWMOpenLoop_BackgroundTask(EPWMOpenLoopController *p)
  * @note                     须满足 0 < duty < 1，且取整后的比较值位于周期内部。
  * @note                     更新硬件和在线给定，不覆盖 Config.Duty，也不解除输出封锁。
  */
-Uint16 EPWMOpenLoop_SetDuty(EPWMOpenLoopController *p, float duty)
+Uint16 EPWMDrive_SetDuty(EPWMDriveController *p, float duty)
 {
     // 先校验并提交比较值，无效输入不会覆盖最近一次有效给定。
-    if (EPWMOpenLoop_ApplyDuty(p, duty) == 0U)
+    if (EPWMDrive_ApplyDuty(p, duty) == 0U)
     {
         return 0U;
     }
@@ -254,24 +254,24 @@ Uint16 EPWMOpenLoop_SetDuty(EPWMOpenLoopController *p, float duty)
  * @brief                    设置 Boost 的在线占空比。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
  * @return                   1：更新成功；0：更新失败。
- * @note                     保留按通道调用的接口，内部使用同一份句柄和 EPWMOpenLoop_SetDuty 流程。
+ * @note                     保留按通道调用的接口，内部使用同一份句柄和 EPWMDrive_SetDuty 流程。
  */
 Uint16 EPWM1_SetDuty(float duty)
 {
     // 自动取得 Boost 句柄，调用方不必自行传入对象。
-    return EPWMOpenLoop_SetDuty(GetEPWM1OpenLoopHandle(), duty);
+    return EPWMDrive_SetDuty(GetEPWM1DriveHandle(), duty);
 }
 
 /**
  * @brief                    设置 LLC 的在线占空比。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
  * @return                   1：更新成功；0：更新失败。
- * @note                     内部调用 EPWMOpenLoop_SetDuty，返回值含义相同。
+ * @note                     内部调用 EPWMDrive_SetDuty，返回值含义相同。
  */
 Uint16 EPWM2_SetDuty(float duty)
 {
     // 使用同一套校验和更新流程，只作用于 LLC 通道。
-    return EPWMOpenLoop_SetDuty(GetEPWM2OpenLoopHandle(), duty);
+    return EPWMDrive_SetDuty(GetEPWM2DriveHandle(), duty);
 }
 
 /**
@@ -281,10 +281,10 @@ Uint16 EPWM2_SetDuty(float duty)
  * @return                   1：提交成功；0：句柄、初始化状态或给定无效。
  * @note                     不回写 State.Duty。
  */
-static Uint16 EPWMOpenLoop_ApplyDuty(EPWMOpenLoopController *p, float duty)
+static Uint16 EPWMDrive_ApplyDuty(EPWMDriveController *p, float duty)
 {
     Uint16 compare;
-    volatile struct EPWM_REGS *regs = EPWMOpenLoop_GetRegs(p);
+    volatile struct EPWM_REGS *regs = EPWMDrive_GetRegs(p);
 
     // 使用已生效的周期；仅修改 Config 不会在这里改变当前频率。
     if ((regs == 0) || (p->State.Initialized == 0U) ||

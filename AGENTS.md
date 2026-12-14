@@ -2,20 +2,20 @@
 
 ## 项目目标与当前阶段
 
-- 默认使用中文交流。目标是将本工程改造为 TMS320F28335 的 **Boost + LLC + Inverter 三级开环工程**，目标和待确认信息见 `README.md`。
-- 当前主流程为 ePWM1（Boost）和 ePWM2（LLC）固定占空比开环发波；应用入口为 `APP/power_app.c`，不启动 ADC、Timer1 状态机、PI/SMC 或 MPPT。
-- ePWM3/4 的两种开环 SPWM 已接入 `APP/inverter.c`，使用 ePWM3 的 50 kHz 中断更新，等待 5000 次中断后自动启动；所有 ADC SOC 保持关闭。整机联调和完整三级保护尚未完成，不能把代码构建描述为硬件验证。
-- 当前 `.project` 名称为 `dah_openloop_version2`。`dah_boost_template` 是原模板名称，旧构建产物和配置中可能仍有残留。
+- 默认使用中文交流。目标是将本工程改造为 TMS320F28335 的 **Boost + LLC + Inverter 整机闭环控制工程**，目标和待确认信息见 `README.md`。
+- 当前主流程为初始化和中断框架。四路 ePWM 时基运行，OST 封锁全部功率输出，关闭 ePWM3 中断和逆变器自动启动，前台任务留空。
+- 仅挂载 `ADC_IRQn()`（ePWM1 零点 SOCA 触发 SEQ1，约 160 kHz）和 `PowerApp_Timer1_IRQn()`（5 ms）。两者仅维护中断，不调用原控制算法、状态机或软件保护。整机联调和完整三级保护尚未完成，不能把代码构建描述为硬件验证。
+- 当前 `.project` 名称为 `dah_microinverter_version1`。`dah_boost_template` 是原模板名称，旧构建产物和配置中可能仍有残留。
 
-## 三级开环改造规则
+## 整机闭环改造规则
 
 - 修改代码前先阅读现有入口、初始化、控制、PWM、ADC 和中断调用链；优先最小范围修改，保留现有命名和模块结构。
 - 硬件拓扑、ePWM/GPIO 分配、驱动有效电平、频率、死区、调制方式及启停顺序未确认时，应先说明缺失信息，不自行作影响硬件的假设。待确认项集中维护在 `README.md`。
-- 三级开环运行时，输出由给定占空比、频率或调制参数决定，PI/SMC/MPPT 不参与反馈调节；采样可用于观测、启动条件和保护。
-- 原有 PI/SMC/MPPT 功能不作为当前开发目标，未经明确要求不批量删除或重构。
-- `power_app.c/.h` 仅负责系统与三级功率级调度；`epwm_openloop.c/.h` 以两个独立的 `EPWMOpenLoopController` 管理 ePWM1/2，`inverter.c/.h` 以 `InverterController` 管理 ePWM3/4。逆变移植依据为 `inverter.md`，参考 ePWM1/ePWM2 必须映射到本工程 ePWM3/ePWM4。句柄生效模式、正弦表格式、初始比较值和 ePWM4 相位须保持一致；未经明确要求不恢复 ADC SOC 触发。
+- ADC 依次同步采 A0/B0、A1/B1，物理量尚未分配，不沿用旧 Boost 标定。
+- 接入闭环前先确认各级控制分工、反馈信号、采样时序和控制周期。原有 PI/SMC/MPPT 按需评估复用，未经明确要求不批量删除或重构。
+- `power_app.c/.h` 仅负责系统与三级功率级调度；`epwm_drive.c/.h` 以两个独立的 `EPWMDriveController` 管理 ePWM1/2，`inverter.c/.h` 以 `InverterController` 管理 ePWM3/4。逆变移植依据为 `inverter.md`，参考 ePWM1/ePWM2 必须映射到本工程 ePWM3/ePWM4。句柄生效模式、正弦表格式、初始比较值和 ePWM4 相位须保持一致；未经明确要求不启用其他 ADC 触发源。
 - 逆变参数位于句柄的 `Config` 中，初始化换算到 `PWM`，前台和 ISR 通过同一对象的 `State` 协作。修改配置后须先冻结时基、关闭中断，再重新初始化；不通过宏或分散变量绕开句柄。
-- ePWM1/2 同样使用 `Config` / `PWM` / `State`；初始占空比位于 `Config.Duty`，在线给定位于 `State.Duty`。保留 `EPWM1_SetDuty()` / `EPWM2_SetDuty()` 包装接口，不恢复分散的 `EPWM1_Duty` / `EPWM2_Duty` 全局变量。旧 `GetEPWM1Handle()` 属于历史控制算法，不用于新开环模块。
+- ePWM1/2 同样使用 `Config` / `PWM` / `State`；初始占空比位于 `Config.Duty`，在线给定位于 `State.Duty`。保留 `EPWM1_SetDuty()` / `EPWM2_SetDuty()` 包装接口，不恢复分散的 `EPWM1_Duty` / `EPWM2_Duty` 全局变量。旧 `GetEPWM1Handle()` 属于历史控制算法，不用于新驱动模块。
 - 上电初始化期间保持各级功率输出关断。新增功率级时明确各级使能、启动斜坡、停机及故障联动关断；现有 `PWM_Disable()` 仅关断 ePWM1。
 - 修改 PWM、ADC、时钟、同步、Trip-Zone 或中断前确认上下文与用途，记录新增或修改的变量、参数和函数，并评估执行时间。
 - 保留已有注释、文件编码和换行；按用户最新要求，应用层新增说明使用中文注释，并保持 UTF-8 无 BOM。MATLAB 图中的 title、xlabel、ylabel、legend 和其他文本使用英文。
@@ -24,7 +24,7 @@
 
 ## Project Structure & Module Organization
 
-This repository is a Code Composer Studio (CCS) project being migrated from a TMS320F28335 Boost controller to a Boost + LLC + Inverter open-loop controller. `main.c` calls the application startup and foreground duty updates in `APP/power_app.c`. Legacy control logic remains in `APP/function.c` and is not used by the open-loop application; its handle is now named `EPWM1Controller` / `GetEPWM1Handle()`. Peripherals live in `APP/`, with public declarations in `APP/APP_Libraries/`. Device-support sources, linker command files, assembly startup code, and `IQmath.lib` are under `DSP2833x_Librsries/`. CCS metadata is stored in `.project`, `.cproject`, and `.ccsproject`; the target connection is defined by `targetConfigs/TMS320F28335.ccxml`. Treat `Debug/` as generated build output.
+This repository is a Code Composer Studio (CCS) project for the TMS320F28335, moving from open-loop operation to system-level closed-loop control of Boost, LLC and Inverter stages. `main.c` calls the application startup and a reserved background task in `APP/power_app.c`. Legacy control logic remains in `APP/function.c` and is not used by the current application; its handle is now named `EPWM1Controller` / `GetEPWM1Handle()`. Peripherals live in `APP/`, with public declarations in `APP/APP_Libraries/`. Device-support sources, linker command files, assembly startup code, and `IQmath.lib` are under `DSP2833x_Librsries/`. CCS metadata is stored in `.project`, `.cproject`, and `.ccsproject`; the target connection is defined by `targetConfigs/TMS320F28335.ccxml`. Treat `Debug/` as generated build output.
 
 ## Build, Test, and Development Commands
 
@@ -34,7 +34,7 @@ This repository is a Code Composer Studio (CCS) project being migrated from a TM
 
 The project expects TI C2000 Compiler `22.6.1.LTS`. Generated makefiles contain machine-specific absolute paths, so prefer rebuilding through CCS after moving the repository; do not hand-edit files under `Debug/`.
 
-Known build caveat: project metadata references the absent `28335_RAM_lnk.cmd`, while existing Debug build records use `DSP2833x_Librsries/F28335.cmd`. Confirm the intended deployment before changing linker settings. The application now uses `#if POWER_APP_FLASH_ENABLE`, defaulting to Flash startup. After renaming `boost_app.c` to `power_app.c`, regenerate build files through CCS; do not repair stale generated makefiles manually.
+Known build caveat: project metadata references the absent `28335_RAM_lnk.cmd`, while existing Debug build records use `DSP2833x_Librsries/F28335.cmd`. Confirm the intended deployment before changing linker settings. The application now uses `#if POWER_APP_FLASH_ENABLE`, defaulting to Flash startup. After the PWM driver rename to `epwm_drive.c`, regenerate build files through CCS; do not repair stale generated makefiles manually.
 
 ## Coding Style & Naming Conventions
 
