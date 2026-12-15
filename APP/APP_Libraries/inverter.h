@@ -57,7 +57,7 @@ typedef struct
     volatile Uint16 StartupTicks;                               // 等待阶段累计的 ePWM3 中断次数
     volatile Uint16 Running;                                    // 1：允许 ISR 查表更新；0：停止更新
     volatile Uint16 AutoStart;                                  // 1：等待自动启动；停机后清零，不自行恢复
-    volatile Uint16 Initialized;                                // 1：初始化成功；0：未初始化或配置失败
+    volatile Uint16 Initialized;                                // 1：已完成初始化；0：未初始化
 } InverterRunState;
 
 // 一个逆变桥使用一份句柄，配置、前台和 ISR 共享此对象。
@@ -79,18 +79,18 @@ InverterController *GetInverterHandle(void);
 /**
  * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，禁用更新中断。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
- * @return                   1：初始化成功；0：句柄或配置无效。
+ * @return                   无。
  * @note                     调用前须关闭中断并冻结时基；使用当前 Config，不恢复默认值。
- * @note                     空句柄返回 0；自建句柄须在初始化及中断运行期间始终有效。
- * @note                     成功后仍封锁输出，禁止自动启动。
+ * @note                     传入的句柄须在初始化及中断运行期间始终有效。
+ * @note                     初始化后仍封锁输出，禁止自动启动。
  */
-Uint16 Inverter_Init(InverterController *p);
+void Inverter_Init(InverterController *p);
 
 /**
  * @brief                    封锁 ePWM3/4 输出并取消自动启动。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     不停止时基或中断；p 为空时仍封锁硬件，仅跳过软件状态更新。
+ * @note                     不停止时基或中断。
  */
 void Inverter_Disable(InverterController *p);
 

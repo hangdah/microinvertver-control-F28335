@@ -266,7 +266,7 @@ void SMC_Init(EPWM1Controller *p)
 {
     // 电流内环SMC：输出Duty，保持现有参数
     p->ctr.I_SMC_Loop.K       = 0.05f;           // 切换增益: ±5%占空比调节能力
-    p->ctr.I_SMC_Loop.Phi     = 0.5f;            // 边界层: ±0.5A电流误差内线性控制
+    p->ctr.I_SMC_Loop.Phi     = 0.5f;            // 边界层取正值，±0.5A电流误差内线性控制
     p->ctr.I_SMC_Loop.Lambda  = 0.0f;
     p->ctr.I_SMC_Loop.Integral = 0.0f;
     p->ctr.I_SMC_Loop.IntegralMax = 0.0f;
@@ -281,7 +281,7 @@ void SMC_Init(EPWM1Controller *p)
 
     // 电压外环SMC：输出I_Ref，以下参数仅供低功率初调
     p->ctr.V_SMC_Loop.K       = 100.0f;         // 初始趋近增益，需重新标定
-    p->ctr.V_SMC_Loop.Phi     = 1.0f;           // 电压边界层，单位V
+    p->ctr.V_SMC_Loop.Phi     = 1.0f;           // 电压边界层，单位V，取正值
     p->ctr.V_SMC_Loop.Lambda  = 50.0f;          // 积分滑模面系数，单位1/s
     p->ctr.V_SMC_Loop.Integral = 0.0f;
     p->ctr.V_SMC_Loop.IntegralMax = 0.1f;       // 电压误差积分上限，单位V*s
@@ -341,7 +341,6 @@ void SMC_Reset(SMController *smc)
 #pragma CODE_SECTION(SMC_Compute, ".TI.ramfunc")
 float SMC_Compute(SMController *smc, float IL_ref, float IL, float Vin, float Vout)
 {
-    float phi;
     float result;
 
     // 步骤1: 计算滑模面 (电流误差)
@@ -359,8 +358,7 @@ float SMC_Compute(SMController *smc, float IL_ref, float IL, float Vin, float Vo
     }
 
     // 步骤3: 合成总控制输出: D = D_eq + K * sat(S/Phi)
-    phi = (smc->Phi > 1.0e-6f) ? smc->Phi : 1.0e-6f;
-    smc->U_sw = smc->K * SMC_sat(smc->S / phi);
+    smc->U_sw = smc->K * SMC_sat(smc->S / smc->Phi);
     smc->RawOut = smc->D_eq + smc->U_sw;
 
     // 步骤4: 输出限幅
@@ -390,13 +388,7 @@ static float VoltageSMC_Compute(SMController *smc,
     float error;
     float oldIntegral;
     float oneMinusDuty;
-    float phi;
     float controlGain;
-
-    if ((Cout <= 0.0f) || (Ts <= 0.0f))
-    {
-        return smc->Out;
-    }
 
     error = Vref - Vout;
     oldIntegral = smc->Integral;
@@ -412,8 +404,7 @@ static float VoltageSMC_Compute(SMController *smc,
 
     smc->D_eq = (Iout + Cout * smc->Lambda * error) / oneMinusDuty;
     controlGain = Cout / oneMinusDuty;
-    phi = (smc->Phi > 1.0e-6f) ? smc->Phi : 1.0e-6f;
-    smc->U_sw = controlGain * smc->K * SMC_sat(smc->S / phi);
+    smc->U_sw = controlGain * smc->K * SMC_sat(smc->S / smc->Phi);
     smc->RawOut = smc->D_eq + smc->U_sw;
     smc->Out = SMC_Clamp(smc->RawOut, smc->OutMin, smc->OutMax);
 
@@ -423,7 +414,7 @@ static float VoltageSMC_Compute(SMController *smc,
     {
         smc->Integral = oldIntegral;
         smc->S = error + smc->Lambda * smc->Integral;
-        smc->U_sw = controlGain * smc->K * SMC_sat(smc->S / phi);
+        smc->U_sw = controlGain * smc->K * SMC_sat(smc->S / smc->Phi);
         smc->RawOut = smc->D_eq + smc->U_sw;
         smc->Out = SMC_Clamp(smc->RawOut, smc->OutMin, smc->OutMax);
     }
@@ -616,11 +607,6 @@ void Control_Loop_Compute(EPWM1Controller *p)
             }
             else
             {
-                if (p->ctr.VoltageLoopDivider == 0U)
-                {
-                    p->ctr.VoltageLoopDivider = 1U;
-                }
-
                 p->ctr.VoltageLoopCounter++;
                 if (p->ctr.VoltageLoopCounter >= p->ctr.VoltageLoopDivider)
                 {
@@ -847,13 +833,6 @@ static void StateMControlConfigError(EPWM1Controller *p)
 static Uint16 StateMRiseRampToTarget(float *value, float target, float step)
 {
     float nextValue;
-
-    // 步长无效时直接设置目标值，避免斜坡无法结束
-    if (step <= 0.0f)
-    {
-        *value = target;
-        return 1U;
-    }
 
     // 根据当前值与目标值的关系选择上升或下降
     if (*value < target)

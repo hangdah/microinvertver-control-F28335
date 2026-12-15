@@ -36,7 +36,7 @@ static InverterController inverter_controller =
 // 两路固定硬件仅绑定一个当前句柄，ISR 与前台始终使用同一个对象。
 static InverterController *inverter_handle = &inverter_controller;
 
-static Uint16 Inverter_PWMValues_Init(InverterController *p);
+static void Inverter_PWMValues_Init(InverterController *p);
 static void Inverter_EPWM3_Init(InverterController *p);
 static void Inverter_EPWM4_Init(InverterController *p);
 static void Inverter_GenerateSineTable(InverterController *p);
@@ -60,33 +60,23 @@ InverterController *GetInverterHandle(void)
 /**
  * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，禁用更新中断。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
- * @return                   1：初始化成功；0：句柄或配置无效。
+ * @return                   无。
  * @note                     调用前须关闭中断并冻结时基；使用当前 Config，不恢复默认值。
- * @note                     空句柄返回 0；自建句柄须在初始化及中断运行期间始终有效。
- * @note                     成功后仍封锁输出，禁止自动启动。
+ * @note                     传入的句柄须在初始化及中断运行期间始终有效。
+ * @note                     初始化后仍封锁输出，禁止自动启动。
  */
-Uint16 Inverter_Init(InverterController *p)
+void Inverter_Init(InverterController *p)
 {
-    // 空句柄直接返回失败，不执行初始化。
-    if (p == 0)
-    {
-        return 0U;
-    }
+    inverter_handle = p;                                        // 绑定前台和中断共用的逆变器句柄。
+    Inverter_Disable(p);                                        // 封锁逆变桥并取消自动启动。
+    p->State.Initialized = 0U;                                  // 标记正在初始化。
+    p->State.StartupTicks = 0U;                                 // 清零启动等待计数。
+    p->State.Index = 0U;                                        // 正弦表从首点开始。
 
-    inverter_handle = p;                                        // 调用方已冻结时基并关闭中断，先封锁输出再应用新配置。
-    Inverter_Disable(p);
-    p->State.Initialized = 0U;                                  // 清除旧成功标志和查表状态，配置无效时不允许继续自动启动。
-    p->State.StartupTicks = 0U;
-    p->State.Index = 0U;
-    // 在 if 中实际执行换算函数；返回 0 就结束本次初始化。
-    if (Inverter_PWMValues_Init(p) == 0U)
-    {
-        return 0U;
-    }
-
-    Inverter_GenerateSineTable(p);                              // 准备正弦表，再按主模块、从模块顺序配置硬件。
-    Inverter_EPWM3_Init(p);
-    Inverter_EPWM4_Init(p);
+    Inverter_PWMValues_Init(p);                                 // 换算周期、死区和启动等待时间。
+    Inverter_GenerateSineTable(p);                              // 根据调制模式生成正弦表。
+    Inverter_EPWM3_Init(p);                                     // 初始化逆变主模块。
+    Inverter_EPWM4_Init(p);                                     // 初始化逆变从模块。
     Inverter_Disable(p);                                        // 保持输出封锁，提交各模式的初始比较值。
 
     if (p->PWM.ModulationMode == INVERTER_MODULATION_UNIPOLAR)
@@ -99,17 +89,15 @@ Uint16 Inverter_Init(InverterController *p)
     }
 
     p->State.Initialized = 1U;                                  // 初始化完成，保留原查表逻辑但不启动。
-    p->State.AutoStart = 0U;
-    return 1U;
 }
 
 /**
- * @brief                    校验 Config 并换算逆变器 PWM 参数。
+ * @brief                    根据 Config 换算逆变器 PWM 参数。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
- * @return                   1：换算成功；0：配置无效。
+ * @return                   无。
  * @note                     仅初始化时换算，不写硬件；ISR 使用已生效参数，保持模式与载波相位一致。
  */
-static Uint16 Inverter_PWMValues_Init(InverterController *p)
+static void Inverter_PWMValues_Init(InverterController *p)
 {
     float period;
     float deadTime3;
@@ -117,56 +105,18 @@ static Uint16 Inverter_PWMValues_Init(InverterController *p)
     float startupTicks;
     InverterConfig *config = &p->Config;                        // config 是 Config 的地址，不是另一份配置副本。
 
-    // 检查频率、调制度、限幅、死区和等待时间，避免无效值参与计算。
-    if (!(config->CPUFrequencyHz > 0.0f && config->CPUFrequencyHz <= 150000000.0f) ||
-        !(config->PWMFrequencyHz > 0.0f && config->PWMFrequencyHz <= config->CPUFrequencyHz / 4.0f) ||
-        !(config->SineFrequencyHz > 0.0f && config->SineFrequencyHz <= config->PWMFrequencyHz) ||
-        !(config->ModulationMax > 0.0f && config->ModulationMax < 1.0f) ||
-        !(config->ModulationIndex >= 0.0f && config->ModulationIndex <= config->ModulationMax) ||
-        !(config->DutyMin > 0.0f && config->DutyMin < config->DutyMax && config->DutyMax < 1.0f) ||
-        !(config->EPWM3DeadTimeUs >= 0.0f && config->EPWM4DeadTimeUs >= 0.0f) ||
-        !(config->StartupDelayMs >= 0.0f))
-    {
-        return 0U;
-    }
-    // 仅接受已实现的两种模式，防止表值格式与载波配置不匹配。
-    if ((config->ModulationMode != INVERTER_MODULATION_UNIPOLAR) &&
-        (config->ModulationMode != INVERTER_MODULATION_UNIPOLAR_DOUBLE_FREQ))
-    {
-        return 0U;
-    }
-    // 固定每次中断前进一步，不隐式改变查表长度或基波频率。
-    if (fabs(config->PWMFrequencyHz - config->SineFrequencyHz *
-             (float)INVERTER_SINE_TABLE_POINTS) > 0.01f)
-    {
-        return 0U;
-    }
-
     // 不分频、增减计数模式：TBPRD = CPU频率 / (2 × PWM频率)。
     period = config->CPUFrequencyHz / (2.0f * config->PWMFrequencyHz);
-    // 将两路死区从 us 换算成 TBCLK 计数，并检查硬件计数范围。
+    // 将两路死区从 us 换算成 TBCLK 计数。
     deadTime3 = config->EPWM3DeadTimeUs * (config->CPUFrequencyHz / 1000000.0f);
     deadTime4 = config->EPWM4DeadTimeUs * (config->CPUFrequencyHz / 1000000.0f);
-    if (!(period >= 2.0f && period < 65535.0f) ||
-        !(deadTime3 <= 1023.0f && deadTime4 <= 1023.0f))
-    {
-        return 0U;
-    }
 
-    p->PWM.TBPRD = (Uint16)(period + 0.5f);                     // 周期四舍五入，同时为普通单极性使用的 TBPRD+1 保留表示空间。
-    if (p->PWM.TBPRD == 65535U)
-    {
-        return 0U;
-    }
+    p->PWM.TBPRD = (Uint16)(period + 0.5f);                     // 周期四舍五入，普通单极性配置须为 TBPRD+1 留出空间。
     // 使用取整后的周期计算实际载波、正弦频率，便于调试观察。
     p->PWM.FrequencyHz = config->CPUFrequencyHz / (2.0f * (float)p->PWM.TBPRD);
     p->PWM.SineFrequencyHz = p->PWM.FrequencyHz / (float)INVERTER_SINE_TABLE_POINTS;
     // 等待时间换算成中断次数；默认 100 ms、50 kHz 对应 5000 次。
     startupTicks = config->StartupDelayMs * p->PWM.FrequencyHz / 1000.0f;
-    if (!(startupTicks <= 65535.0f))
-    {
-        return 0U;
-    }
     p->PWM.EPWM3DeadTime = (Uint16)(deadTime3 + 0.5f);          // 保存计数、模式和限幅，运行中 ISR 使用这份已生效参数。
     p->PWM.EPWM4DeadTime = (Uint16)(deadTime4 + 0.5f);
     p->PWM.StartupDelayTicks = (Uint16)(startupTicks + 0.5f);
@@ -174,7 +124,6 @@ static Uint16 Inverter_PWMValues_Init(InverterController *p)
     p->PWM.ModulationMax = config->ModulationMax;
     p->PWM.DutyMin = config->DutyMin;
     p->PWM.DutyMax = config->DutyMax;
-    return 1U;
 }
 
 /**
@@ -302,7 +251,7 @@ static void Inverter_EPWM4_Init(InverterController *p)
  * @brief                    封锁 ePWM3/4 输出并取消自动启动。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     不停止时基或中断；p 为空时仍封锁硬件，仅跳过软件状态更新。
+ * @note                     不停止时基或中断。
  */
 void Inverter_Disable(InverterController *p)
 {
@@ -312,11 +261,8 @@ void Inverter_Disable(InverterController *p)
     EPwm4Regs.TZFRC.bit.OST = 1;
     EDIS;
     // 取消本次自动启动，前台不会在主动停机后自行恢复输出。
-    if (p != 0)
-    {
-        p->State.Running = 0U;
-        p->State.AutoStart = 0U;
-    }
+    p->State.Running = 0U;
+    p->State.AutoStart = 0U;
 }
 
 /**
@@ -327,11 +273,6 @@ void Inverter_Disable(InverterController *p)
  */
 void Inverter_BackgroundTask(InverterController *p)
 {
-    // 只有句柄有效且初始化成功，才允许处理启动条件。
-    if ((p == 0) || (p->State.Initialized == 0U))
-    {
-        return;
-    }
     // 同步事件未全部到达时保持 Trip-Zone 封锁，前台继续等待，不阻塞 ISR。
     if ((EPwm2Regs.TBSTS.bit.SYNCI == 0U) ||
         (EPwm3Regs.TBSTS.bit.SYNCI == 0U) ||

@@ -22,26 +22,16 @@ SCIA_Debug SCIA_Debug_1;
 
 /**
  * @brief  初始化SCI-A，配置为8位数据、无校验、1位停止位。
- * @param  baud  通信波特率。
+ * @param  baud  通信波特率，分频结果须在 16 位寄存器范围内。
  */
 void SCIA_Init(Uint32 baud)
 {
     Uint32 baudRegister;
     Uint32 baudDivisor;
 
-    // 检查波特率是否能够转换成有效的16位寄存器值
-    if ((baud == 0UL) || (baud > (SCIA_LSPCLK_HZ / 8UL)))
-    {
-        return;
-    }
-
     // 使用四舍五入计算BRR，减小高波特率下的误差
     baudDivisor = 8UL * baud;
     baudRegister = ((SCIA_LSPCLK_HZ + (baudDivisor / 2UL)) / baudDivisor) - 1UL;
-    if (baudRegister > 0xFFFFUL)
-    {
-        return;
-    }
 
     // 使能SCI-A外设时钟并配置对应GPIO
     EALLOW;
@@ -87,11 +77,6 @@ void SCIA_SendString(const char *message)
 {
     Uint16 index;
 
-    if (message == 0)
-    {
-        return;
-    }
-
     index = 0U;
     while (message[index] != '\0')
     {
@@ -102,11 +87,11 @@ void SCIA_SendString(const char *message)
 
 /**
  * @brief   非阻塞读取一个SCI-A接收字节。
- * @return  1U表示读取成功，0U表示当前无数据或指针无效。
+ * @return  1U表示读取成功，0U表示当前无数据。
  */
 Uint16 SCIA_TryReceiveByte(Uint16 *data)
 {
-    if ((data == 0) || (SciaRegs.SCIFFRX.bit.RXFFST == 0U))
+    if (SciaRegs.SCIFFRX.bit.RXFFST == 0U)
     {
         return 0U;
     }
@@ -121,11 +106,6 @@ Uint16 SCIA_TryReceiveByte(Uint16 *data)
  */
 void SCIA_Debug_Init(SCIA_Debug *p_debug, Uint16 updateDiv)
 {
-    if (p_debug == 0)
-    {
-        return;
-    }
-
     // 清零数据快照和运行状态
     p_debug->data_1 = 0.0f;
     p_debug->data_2 = 0.0f;
@@ -135,8 +115,7 @@ void SCIA_Debug_Init(SCIA_Debug *p_debug, Uint16 updateDiv)
     p_debug->Prescaler = 0U;
     p_debug->DroppedFrames = 0U;
 
-    // 分频系数为0时按每次调用都采集处理
-    p_debug->UpdateDiv = (updateDiv == 0U) ? 1U : updateDiv;
+    p_debug->UpdateDiv = updateDiv;                             // 设置采集分频系数。
 }
 
 /**
@@ -148,11 +127,6 @@ void SCIA_Debug_Capture(SCIA_Debug *p_debug,
                         float data_3,
                         float data_4)
 {
-    if (p_debug == 0)
-    {
-        return;
-    }
-
     p_debug->Prescaler++;
     if (p_debug->Prescaler < p_debug->UpdateDiv)
     {
@@ -192,7 +166,7 @@ void SCIA_Debug_Service(SCIA_Debug *p_debug)
     float data_3;
     float data_4;
 
-    if ((p_debug == 0) || (p_debug->Request == 0U))
+    if (p_debug->Request == 0U)
     {
         return;
     }
@@ -260,12 +234,8 @@ static Uint16 SCIA_AppendFixed3(char *buffer, Uint16 index, float value)
     Uint32 integerPart;
     Uint16 fractionPart;
 
-    // 限制转换范围，并将无效数值按0处理
-    if (value != value)
-    {
-        value = 0.0f;
-    }
-    else if (value > SCIA_FIXED_MAX_VALUE)
+    // 将输出限制在定点显示范围内。
+    if (value > SCIA_FIXED_MAX_VALUE)
     {
         value = SCIA_FIXED_MAX_VALUE;
     }

@@ -18,7 +18,7 @@ TI C2000 (TMS320F28335) **Boost + LLC + Inverter 整机闭环控制工程**（`d
 - 逆变器统一使用 `InverterController`，通过 `GetInverterHandle()` 获取当前对象。`Config` 为待应用配置，`PWM` 为计算结果及生效参数，`State` 为共享状态，`SineTable` 为查表数据。默认值集中在 `inverter.c` 的静态对象初值中；应用层说明使用中文注释。
 - 保留 `Inverter_EPWM3_ISR()` 和 `Inverter_BackgroundTask()`，当前不挂载 ePWM3 中断，不启用自动启动。
 - 普通单极性模式用 ePWM4 的 `AQCSFRC.CSFA` 明确建立固定桥臂电平，零点影子装载；不能将 TBPRD+1 比较值等同于主动置高。倍频模式清除 AQ 强制。
-- `Inverter_Init(p)`、`Inverter_Disable(p)` 和 `Inverter_BackgroundTask(p)` 均显式传入句柄；ISR 使用初始化时绑定的同一对象。初始化失败返回 0 并保持逆变关断，具体状态见 `p->State.Initialized`。此逻辑不代表外部 TZ1 引脚已验证或完整三级保护已完成。
+- `Inverter_Init(p)`、`Inverter_Disable(p)` 和 `Inverter_BackgroundTask(p)` 均显式传入句柄；ISR 使用初始化时绑定的同一对象。初始化直接使用给定配置并保持逆变关断，调用方负责保证参数有效。此逻辑不代表外部 TZ1 引脚已验证或完整三级保护已完成。
 - `boost_app.c/.h` 已更名为 `power_app.c/.h`。原模板算法保留，其句柄更名为 `EPWM1Controller` / `GetEPWM1Handle()`，定义在 `function.c`；当前主流程不使用该句柄。
 
 ## 整机闭环实施约束

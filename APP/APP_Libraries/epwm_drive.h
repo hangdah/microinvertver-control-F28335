@@ -38,7 +38,7 @@ typedef struct
 typedef struct
 {
     volatile float Duty;                                        // 运行时给定，当前前台不轮询此字段
-    volatile Uint16 Initialized;                                // 1：最近一次初始化成功；0：未初始化或失败
+    volatile Uint16 Initialized;                                // 1：已完成初始化；0：未初始化
     volatile Uint16 Running;                                    // 软件使能标志，不等于硬件的实时输出电平
 } EPWMDriveRunState;
 
@@ -68,19 +68,19 @@ EPWMDriveController *GetEPWM2DriveHandle(void);
 /**
  * @brief                    读取 Config，换算并装载该路 ePWM 参数。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
- * @return                   1：初始化成功；0：句柄、模块或配置无效。
+ * @return                   无。
  * @note                     调用前须关闭中断并冻结时基；初始化后仍保持输出封锁，不开始发波。
- * @note                     初始化失败时不允许启动该路输出。
+ * @note                     使用固定的 ePWM1/2 句柄，调用前配置好频率、占空比和死区。
  */
-Uint16 EPWMDrive_Init(EPWMDriveController *p);
+void EPWMDrive_Init(EPWMDriveController *p);
 
 /**
  * @brief                    解除已初始化通道的 OST 封锁。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
- * @return                   1：已提交使能请求；0：句柄无效或未初始化。
+ * @return                   无。
  * @note                     仅提交使能请求，不启动全局时基。
  */
-Uint16 EPWMDrive_Start(EPWMDriveController *p);
+void EPWMDrive_Start(EPWMDriveController *p);
 
 /**
  * @brief                    封锁句柄对应的输出。
@@ -102,26 +102,26 @@ void EPWMDrive_BackgroundTask(EPWMDriveController *p);
  * @brief                    设置该功率级的在线占空比。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
- * @return                   1：更新成功；0：更新失败，保留原输出和给定。
+ * @return                   无。
  * @note                     须满足 0 < duty < 1，且取整后的比较值位于周期内部。
  * @note                     更新硬件和在线给定，不覆盖 Config.Duty，也不解除输出封锁。
  */
-Uint16 EPWMDrive_SetDuty(EPWMDriveController *p, float duty);
+void EPWMDrive_SetDuty(EPWMDriveController *p, float duty);
 
 /**
  * @brief                    设置 Boost 的在线占空比。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
- * @return                   1：更新成功；0：更新失败。
+ * @return                   无。
  * @note                     保留按通道调用的接口，内部使用同一份句柄和 EPWMDrive_SetDuty 流程。
  */
-Uint16 EPWM1_SetDuty(float duty);
+void EPWM1_SetDuty(float duty);
 
 /**
  * @brief                    设置 LLC 的在线占空比。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
- * @return                   1：更新成功；0：更新失败。
+ * @return                   无。
  * @note                     内部调用 EPWMDrive_SetDuty，返回值含义相同。
  */
-Uint16 EPWM2_SetDuty(float duty);
+void EPWM2_SetDuty(float duty);
 
 #endif /* APP_APP_LIBRARIES_EPWM_DRIVE_H_ */

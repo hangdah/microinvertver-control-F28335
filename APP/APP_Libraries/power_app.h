@@ -27,7 +27,7 @@ void PowerApp_Init(void);
 /**
  * @brief                    启动全局时基、ADC 采样和 Timer1 中断。
  * @return                   无。
- * @note                     各级初始化成功且四路 OST 均已锁存时才启动，不解除输出封锁。
+ * @note                     初始化后调用，四路 OST 均已锁存时才启动，不解除输出封锁。
  * @note                     保留现有 TZ1 配置，外部故障输入通路仍需实测。
  */
 void PowerApp_Start(void);

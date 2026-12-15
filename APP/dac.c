@@ -37,7 +37,7 @@ _DacDebug DAC_Debug_1;
  * 2. 配置 SPIA 为 11 位数据模式，用于匹配 TLV5620 控制字格式
  * 3. 本函数只做底层硬件初始化，不涉及调试结构体初始化
  * ========================================================= */
-DAC_Status TLV5620_Init(void)
+void TLV5620_Init(void)
 {
     /* -----------------------------
      * 1. 使能 SPIA 外设时钟
@@ -126,7 +126,6 @@ DAC_Status TLV5620_Init(void)
      */
     DAC_SET_LOAD();
 
-    return DAC_STATUS_OK;
 }
 
 
@@ -166,11 +165,6 @@ DAC_Status DAC_SetChannelData(unsigned char channel, unsigned char rng, unsigned
     Uint16 dacValue = 0U;
     Uint16 timeoutCount;
     Uint16 receivedData;
-
-    if ((channel > 3U) || (rng > 1U))
-    {
-        return DAC_STATUS_INVALID_CONFIG;
-    }
 
     /* -----------------------------
      * 1. 组装 TLV5620 的控制字
@@ -280,7 +274,7 @@ DAC_Status DAC_SetChannelData(unsigned char channel, unsigned char rng, unsigned
  * @param  pDac       DAC 调试对象指针
  * @param  minValue   变量显示下限
  * @param  maxValue   变量显示上限
- * @param  updateDiv  DAC 更新分频系数
+ * @param  updateDiv  DAC 更新分频系数（正整数）
  * @param  channel    TLV5620 通道号（0~3）
  * @param  range      TLV5620 量程位（0/1）
  *
@@ -288,28 +282,15 @@ DAC_Status DAC_SetChannelData(unsigned char channel, unsigned char rng, unsigned
  * 本函数只初始化软件对象参数，不调用 TLV5620_Init()
  * TLV5620_Init() 建议在 main() 初始化阶段单独调用一次
  * ========================================================= */
-DAC_Status DacDebug_Init(_DacDebug *pDac,
-                         float minValue,
-                         float maxValue,
-                         Uint16 updateDiv,
-                         Uint16 channel,
-                         Uint16 range)
+void DacDebug_Init(_DacDebug *pDac,
+                    float minValue,
+                    float maxValue,
+                    Uint16 updateDiv,
+                    Uint16 channel,
+                    Uint16 range)
 {
-    DAC_Status status;
-
     /* -----------------------------
-     * 1. 参数合法性检查
-     * -----------------------------
-     * 如果传进来的结构体指针为空，说明调用者没有提供有效对象，
-     * 此时直接退出，避免后面对空指针解引用。
-     */
-    if (pDac == 0)
-    {
-        return DAC_STATUS_INVALID_POINTER;
-    }
-
-    /* -----------------------------
-     * 2. 初始化运行时状态变量
+     * 1. 初始化运行时状态变量
      * -----------------------------
      * Code      : 当前待输出的 DAC 码值
      * Request   : 输出请求标志
@@ -320,18 +301,11 @@ DAC_Status DacDebug_Init(_DacDebug *pDac,
     pDac->Code      = 0U;
     pDac->Request   = 0U;
     pDac->Prescaler = 0U;
-    pDac->Enabled    = 0U;
-    pDac->LastStatus = (Uint16)DAC_STATUS_OK;
+    pDac->Enabled    = 0U;                                      // 配置完成后再使能输出。
     pDac->ErrorCount = 0U;
 
-    if ((updateDiv == 0U) || (channel > 3U) || (range > 1U))
-    {
-        pDac->LastStatus = (Uint16)DAC_STATUS_INVALID_CONFIG;
-        return DAC_STATUS_INVALID_CONFIG;
-    }
-
     /* -----------------------------
-     * 3. 保存用户配置参数
+     * 2. 保存用户配置参数
      * -----------------------------
      * UpdateDiv : 控制“每隔多少次 ISR 请求一次 DAC 输出”
      * Channel   : 输出到 TLV5620 哪一路通道
@@ -342,7 +316,7 @@ DAC_Status DacDebug_Init(_DacDebug *pDac,
     pDac->Range     = range;
 
     /* -----------------------------
-     * 4. 根据 min/max 配置缩放系数
+     * 3. 根据 min/max 配置缩放系数
      * -----------------------------
      * 这里会调用 DacDebug_Config()，计算：
      * Gain   : 线性映射增益
@@ -350,14 +324,8 @@ DAC_Status DacDebug_Init(_DacDebug *pDac,
      *
      * 后面 ISR 中就只需要乘法和加法，不需要再做除法。
      */
-    status = DacDebug_Config(pDac, minValue, maxValue);
-    if (status != DAC_STATUS_OK)
-    {
-        return status;
-    }
-
-    pDac->Enabled = 1U;
-    return DAC_STATUS_OK;
+    DacDebug_Config(pDac, minValue, maxValue);                  // 计算量程对应的增益和偏置。
+    pDac->Enabled = 1U;                                         // 使能调试输出。
 }
 
 
@@ -365,25 +333,13 @@ DAC_Status DacDebug_Init(_DacDebug *pDac,
  * @brief  配置 DAC 调试对象的量程范围
  * @param  pDac      DAC 调试对象指针
  * @param  minValue  变量显示下限，对应 DAC 码值 0
- * @param  maxValue  变量显示上限，对应 DAC 码值 255
+ * @param  maxValue  变量显示上限，须高于下限，对应 DAC 码值 255
  *
  * @note
  * 除法只放在这里做一次，不放在 ISR 中
  * ========================================================= */
-DAC_Status DacDebug_Config(_DacDebug *pDac, float minValue, float maxValue)
+void DacDebug_Config(_DacDebug *pDac, float minValue, float maxValue)
 {
-    /* 参数检查，防止空指针 */
-    if (pDac == 0)
-    {
-        return DAC_STATUS_INVALID_POINTER;
-    }
-
-    if (maxValue <= minValue)
-    {
-        pDac->LastStatus = (Uint16)DAC_STATUS_INVALID_CONFIG;
-        return DAC_STATUS_INVALID_CONFIG;
-    }
-
     /* -----------------------------
      * 1. 保存量程上下限
      * -----------------------------
@@ -413,8 +369,6 @@ DAC_Status DacDebug_Config(_DacDebug *pDac, float minValue, float maxValue)
     pDac->Gain   = 255.0f / (maxValue - minValue);
     pDac->Offset = -minValue * pDac->Gain;
     pDac->LastStatus = (Uint16)DAC_STATUS_OK;
-
-    return DAC_STATUS_OK;
 }
 
 
@@ -495,12 +449,6 @@ static Uint16 DacDebug_ValueToCode(const _DacDebug *pDac, float value)
  * ========================================================= */
 void DacDebug_DataGet(_DacDebug *pDac, float value)
 {
-    /* 空指针保护 */
-    if (pDac == 0)
-    {
-        return;
-    }
-
     if (pDac->Enabled == 0U)
     {
         return;
@@ -559,12 +507,6 @@ DAC_Status DacDebug_Service(_DacDebug *pDac)
 {
     Uint16 codeSnapshot;
     DAC_Status status;
-
-    /* 空指针保护 */
-    if (pDac == 0)
-    {
-        return DAC_STATUS_INVALID_POINTER;
-    }
 
     if (pDac->Enabled == 0U)
     {

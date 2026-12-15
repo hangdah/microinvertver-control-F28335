@@ -37,8 +37,8 @@ void PowerApp_Init(void)
     EPWM_TimeBase_Freeze();                                     // 冻结时基，避免配置过程中发波。
     Interrupt_Init();                                           // 重置中断，随后绑定 ADC 和 Timer1 入口。
 
-    EPWMDrive_Init(GetEPWM1DriveHandle());                      // Boost 和 LLC 仅初始化，不解除输出封锁。
-    EPWMDrive_Init(GetEPWM2DriveHandle());
+    EPWMDrive_Init(GetEPWM1DriveHandle());                      // 初始化 Boost，保持输出封锁。
+    EPWMDrive_Init(GetEPWM2DriveHandle());                      // 初始化 LLC，保持输出封锁。
     Inverter_Init(GetInverterHandle());                         // 保留正弦表，禁止逆变器自动启动。
 
     ADC_Init();                                                 // 先准备 SEQ1 和中断入口，再配置触发源。
@@ -49,16 +49,13 @@ void PowerApp_Init(void)
 /**
  * @brief                    启动全局时基、ADC 采样和 Timer1 中断。
  * @return                   无。
- * @note                     各级初始化成功且四路 OST 均已锁存时才启动，不解除输出封锁。
+ * @note                     初始化后调用，四路 OST 均已锁存时才启动，不解除输出封锁。
  * @note                     保留现有 TZ1 配置，外部故障输入通路仍需实测。
  */
 void PowerApp_Start(void)
 {
-    // 各级配置或输出封锁异常时，不启动时基、采样和定时器。
-    if ((GetEPWM1DriveHandle()->State.Initialized == 0U) ||
-        (GetEPWM2DriveHandle()->State.Initialized == 0U) ||
-        (GetInverterHandle()->State.Initialized == 0U) ||
-        (EPwm1Regs.TZFLG.bit.OST == 0U) || (EPwm2Regs.TZFLG.bit.OST == 0U) ||
+    // 启动时基前确认四路硬件输出均处于关断状态。
+    if ((EPwm1Regs.TZFLG.bit.OST == 0U) || (EPwm2Regs.TZFLG.bit.OST == 0U) ||
         (EPwm3Regs.TZFLG.bit.OST == 0U) || (EPwm4Regs.TZFLG.bit.OST == 0U))
     {
         EPWMDrive_Disable(GetEPWM1DriveHandle());

@@ -49,7 +49,7 @@ DSP2833x_Librsries/          芯片支持代码、启动代码和链接文件
 
 `PowerApp_Start()` 按以下顺序执行：
 
-1. 检查三级初始化状态和四路 OST。任一异常则重新封锁输出并返回。
+1. 检查四路硬件 OST 锁存标志。任一异常则重新封锁输出并返回。
 2. 调用 `EPWM_TimeBase_Start()`，将 `TBCLKSYNC` 置 1，启动所有 ePWM 时基。
 3. 向 ePWM2/3/4 的 `TBSTS.SYNCI` 写 1，清除旧同步事件锁存标志。
 4. 调用一次 `EPWM_SoftwareSync()`，通过 `EPwm1Regs.TBCTL.bit.SWFSYNC = 1` 发出软件同步脉冲。
@@ -92,4 +92,4 @@ ePWM3/ePWM4 使用相同的 `TBPRD` 和 TBCLK 分频。同步后，ePWM3 从零�
 | `State` | 初始化和运行状态；ePWM1/2 另含在线给定 `Duty` |
 | `SineTable` | 仅逆变器具有，保存 1000 点正弦表 |
 
-`Config` 在初始化时应用；保留 `EPWM1_SetDuty()` 和 `EPWM2_SetDuty()`，当前主流程不调用。
+初始化和占空比设置接口直接应用给定值，不返回成功码。调用方负责提供有效句柄和参数，确保频率为正、周期和死区在寄存器范围内，且占空比取整后满足 `0 < Compare < TBPRD`。`State.Initialized` 只表示初始化流程已执行完成。当前主流程不调用 `EPWM1_SetDuty()` 和 `EPWM2_SetDuty()`。

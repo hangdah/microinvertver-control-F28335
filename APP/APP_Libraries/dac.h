@@ -11,9 +11,7 @@
 typedef enum
 {
     DAC_STATUS_OK = 0,
-    DAC_STATUS_INVALID_POINTER,
-    DAC_STATUS_INVALID_CONFIG,
-    DAC_STATUS_SPI_TIMEOUT,
+    DAC_STATUS_SPI_TIMEOUT = 3,                                // 保留原 SPI 超时状态码。
     DAC_STATUS_DISABLED
 } DAC_Status;
 
@@ -61,7 +59,7 @@ extern _DacDebug DAC_Debug_1;
  * @brief  初始化 TLV5620 所需的 SPIA 与 LOAD 引脚
  * @note   该函数原本位于 tlv5620.c，现在已整合到 DAC.c 中
  */
-DAC_Status TLV5620_Init(void);
+void TLV5620_Init(void);
 
 /**
  * @brief  向 TLV5620 指定通道发送 8 位 DAC 数据
@@ -82,16 +80,16 @@ DAC_Status DAC_SetChannelData(unsigned char channel, unsigned char rng, unsigned
  * @param  pDac       DAC 调试对象指针
  * @param  minValue   变量显示下限
  * @param  maxValue   变量显示上限
- * @param  updateDiv  DAC 更新分频系数
+ * @param  updateDiv  DAC 更新分频系数（正整数）
  * @param  channel    TLV5620 通道号（0~3）
  * @param  range      TLV5620 量程位（0/1）
  */
-DAC_Status DacDebug_Init(_DacDebug *pDac,
-                         float minValue,
-                         float maxValue,
-                         Uint16 updateDiv,
-                         Uint16 channel,
-                         Uint16 range);
+void DacDebug_Init(_DacDebug *pDac,
+                    float minValue,
+                    float maxValue,
+                    Uint16 updateDiv,
+                    Uint16 channel,
+                    Uint16 range);
 
 /**
  * @brief  配置 DAC 调试对象的量程范围
@@ -99,7 +97,7 @@ DAC_Status DacDebug_Init(_DacDebug *pDac,
  * @param  minValue  变量显示下限
  * @param  maxValue  变量显示上限
  */
-DAC_Status DacDebug_Config(_DacDebug *pDac, float minValue, float maxValue);
+void DacDebug_Config(_DacDebug *pDac, float minValue, float maxValue);
 
 /**
  * @brief  在 ISR 中调用：获取当前变量并更新 DAC 调试数据
