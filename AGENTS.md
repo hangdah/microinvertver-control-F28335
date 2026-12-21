@@ -18,7 +18,7 @@
 - ePWM1/2 同样使用 `Config` / `PWM` / `State`；初始占空比位于 `Config.Duty`，在线给定位于 `State.Duty`。保留 `EPWM1_SetDuty()` / `EPWM2_SetDuty()` 包装接口，不恢复分散的 `EPWM1_Duty` / `EPWM2_Duty` 全局变量。旧 `GetEPWM1Handle()` 属于历史控制算法，不用于新驱动模块。
 - 上电初始化期间保持各级功率输出关断。新增功率级时明确各级使能、启动斜坡、停机及故障联动关断；现有 `PWM_Disable()` 仅关断 ePWM1。
 - 修改 PWM、ADC、时钟、同步、Trip-Zone 或中断前确认上下文与用途，记录新增或修改的变量、参数和函数，并评估执行时间。
-- 保留已有注释、文件编码和换行；按用户最新要求，应用层新增说明使用中文注释，并保持 UTF-8 无 BOM。MATLAB 图中的 title、xlabel、ylabel、legend 和其他文本使用英文。
+- 保留原文件的编码和换行格式，应用层代码保持 UTF-8 无 BOM。MATLAB 图中的 title、xlabel、ylabel、legend 和其他文本使用英文。
 - 不擅自更换依赖、工具链或工程配置，不手改生成目录，不覆盖用户已有改动，不自动提交、推送或重置 Git。
 - 修改后检查 diff，简要报告涉及文件、行为变化和验证结果；无法编译或进行硬件验证时明确说明。
 
@@ -38,7 +38,30 @@ Known build caveat: project metadata references the absent `28335_RAM_lnk.cmd`, 
 
 ## Coding Style & Naming Conventions
 
-Follow the existing embedded-C style: four-space indentation, braces on the next line for functions, and one hardware responsibility per module. Preserve established names and TI types such as `Uint16`. Public peripheral APIs use module-oriented names (`ADC_Init`, `EPWM1_Init`); internal state should remain `static` where possible. Match each new `APP/foo.c` with `APP/APP_Libraries/foo.h` and an uppercase include guard. Keep register writes localized and pair protected-register access with `EALLOW`/`EDIS`. Avoid broad formatting changes. Use Chinese comments for application code as explicitly requested by the user, preserving source encoding.
+Follow the existing embedded-C style: four-space indentation, braces on the next line for functions, and one hardware responsibility per module. Preserve established names and TI types such as `Uint16`. Public peripheral APIs use module-oriented names (`ADC_Init`, `EPWM1_Init`); internal state should remain `static` where possible. Match each new `APP/foo.c` with `APP/APP_Libraries/foo.h` and an uppercase include guard. Keep register writes localized and pair protected-register access with `EALLOW`/`EDIS`. Avoid broad formatting changes.
+
+### 中文注释
+
+- 新增或修改代码时，同步补充或更新中文注释。保留仍然准确的已有注释，修改范围限于本次涉及的代码。
+- 每个新增或修改的函数定义前都要写中文 Doxygen 注释，包括静态函数和中断服务函数。以下格式仅用于函数头。
+
+```c
+/**
+ * @brief 每 5 ms 调度一次当前状态，各状态自行处理正常切换。
+ * @param[in,out] p 整机句柄，状态处理函数按需更新运行进度和下一状态。
+ * @return 无。
+ */
+```
+
+- 按 `@brief`、`@param`、`@return` 的顺序说明功能、参数和返回值。每个参数单独一行，按实际用途标注 `[in]`、`[out]` 或 `[in,out]`。无参数时省略 `@param`，无返回值时写 `@return 无。`。通过句柄、全局变量或寄存器读写数据时，简要说明主要读取和更新的内容。
+- 函数内部在关键操作、重要判断和算法步骤处写简短注释。说明操作目的、判断依据或计算含义，必要时注明单位、时序或状态切换条件。
+- 简单函数用一两句话说明即可，复杂函数按逻辑分段注释。避免逐行复述代码，也不要只写“处理数据”“判断条件”等空泛描述。
+
+### 简洁的代码结构
+
+- 不做无实际需求的防御性编程。按约定的输入和调用顺序直接实现主流程，减少嵌套和重复分支。
+- 调用方或初始化流程已保证的条件，不在各层重复检查。避免多余的空指针判断、范围校验、默认值回退和异常兜底。
+- 保留控制算法和硬件安全所需的限幅、启停联锁、故障关断及 Trip-Zone 保护。
 
 ## Testing Guidelines
 

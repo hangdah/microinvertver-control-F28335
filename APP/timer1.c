@@ -6,6 +6,7 @@
  */
 
 #include "timer1.h"
+#include "microinverter_stateM.h"
 #include "led.h"
 #include "function.h" // 包含模块化后的头文件
 
@@ -54,22 +55,22 @@ void Timer1_Freeze(void)
 }
 
 /**
- * @brief 整机慢速中断，当前仅清除定时器中断标志。
+ * @brief 每 5 ms 调度整机状态，最后清除中断标志。
+ * @note  无参数和返回值，通过整机句柄更新运行状态。
  */
 #pragma CODE_SECTION(PowerApp_Timer1_IRQn, ".TI.ramfunc")
 interrupt void PowerApp_Timer1_IRQn(void)
 {
     // 1. 系统状态机
+    Microinverter_StateM(GetMicroinverterStateMHandle());
 
-    // 2. 慢速保护检测
+    // 2. 慢速控制环计算
 
-    // 3. 慢速控制环计算
+    // 3. MPPT 算法
 
-    // 4. MPPT 算法
+    // 4. 其他周期性任务
 
-    // 5. 其他周期性任务
-
-    // 6. 清除 Timer1 中断标志，CPU INT13 无需应答 PIE。
+    // 5. 清除 Timer1 中断标志，CPU INT13 无需应答 PIE。
     CpuTimer1Regs.TCR.bit.TIF = 1;
 }
 

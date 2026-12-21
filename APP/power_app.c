@@ -7,6 +7,7 @@
 #include "power_app.h"
 #include "epwm.h"
 #include "inverter.h"
+#include "microinverter_stateM.h"
 #include "adc.h"
 #include "timer1.h"
 #include "DSP2833x_Device.h"
@@ -40,6 +41,7 @@ void PowerApp_Init(void)
     EPWMDrive_Init(GetEPWM1DriveHandle());                      // 初始化 Boost，保持输出封锁。
     EPWMDrive_Init(GetEPWM2DriveHandle());                      // 初始化 LLC，保持输出封锁。
     Inverter_Init(GetInverterHandle());                         // 保留正弦表，禁止逆变器自动启动。
+    Microinverter_StateM_Init(GetMicroinverterStateMHandle());  // 初始化整机状态机，不解除输出封锁。
 
     ADC_Init();                                                 // 先准备 SEQ1 和中断入口，再配置触发源。
     EPWM1_ADCTrigger_Init();                                    // 时基仍冻结，此时不会开始转换。

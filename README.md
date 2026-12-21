@@ -11,14 +11,14 @@
 
 **闭环方案待确认**：各级控制目标与分工、反馈信号和标定、控制周期及启停保护策略。
 
-## 当前阶段：初始化与中断框架
+## 当前阶段：整机软启动状态机调试
 
-时基运行，ePWM1 至 ePWM4 的 A/B 输出均由 Trip-Zone 单次关断（OST）强制为低。禁止逆变器自动启动，不启用 ePWM3 中断。当前没有闭环调节、状态机或软件保护。
+时基运行，ePWM1 至 ePWM4 的 A/B 输出均由 Trip-Zone 单次关断（OST）强制为低。禁止逆变器自动启动，不启用 ePWM3 中断。整机状态机默认按时间开环软启动，从 `Wait` 到 `Run` 共 4 s，四路输出保持封锁。通过 `Config.RiseMode` 可选择闭环软启动，闭环函数暂时留空，状态停在 `Rise`。尚未接入真实采样闭环和整机电气保护。调试方法见 [StateM.md](StateM.md)。
 
 | 中断入口 | 触发与周期 | 当前操作 |
 | --- | --- | --- |
 | `ADC_IRQn()` | ePWM1 零点 SOCA → SEQ1 → PIE 1.6，约 160 kHz | 复位 SEQ1、清标志、应答 PIE |
-| `PowerApp_Timer1_IRQn()` | CPU Timer1 → INT13，5 ms | 清除 Timer1 标志 |
+| `PowerApp_Timer1_IRQn()` | CPU Timer1 → INT13，5 ms | 调度整机状态机、清除 Timer1 标志，暂不执行软件保护检测 |
 
 每次触发先同步采 A0/B0，再同步采 A1/B1，对应 `AdcRegs.ADCRESULT0` 至 `ADCRESULT3`。未绑定物理量。SOCB 和 SEQ2 中断关闭。原 `adc_isr()` 与 `Timer1_IRQn()` 保留但不挂载。
 
@@ -29,6 +29,7 @@ main.c                       程序入口
 └─ APP/power_app.c           系统初始化、时基和中断启动、后台任务
    ├─ APP/epwm_drive.c       ePWM1/2 共用驱动，分别管理 Boost 和 LLC
    ├─ APP/inverter.c         ePWM3/4 初始化及正弦表生成
+   ├─ APP/microinverter_stateM.c  整机五态调度、软启动模式选择和正常停机，Err 留空
    ├─ APP/adc.c              SEQ1 配置和快速中断入口
    └─ APP/timer1.c           Timer1 配置和慢速中断入口
 APP/epwm.c                   底层 ePWM 外设配置
