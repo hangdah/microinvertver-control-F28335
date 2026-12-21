@@ -1,15 +1,15 @@
 # 整机状态机使用指南
 
-**第一次调试只需运行程序，观察 `microinverter_stateM.State.StateM`。** 默认按时间开环软启动，无需设置采样信号。从进入 `Wait` 算起，约 4 秒后应看到 `MICRO_STATE_RUN`。
+默认停在 `Wait`。开环模式下，从手动给出运行许可算起约 4 秒后进入 `MICRO_STATE_RUN`。
 
-> 当前只验证软件流程。即使进入 `Run`，ePWM1～4 也应保持 OST 封锁。调试时保持功率级断电，不要手动清除 OST、使能驱动或修改 PWM 比较值。
+> 手动许可后依次解除 ePWM1、ePWM2 封锁。Boost 零给定时 A 低、B 可持续为高。ePWM3/4 保持封锁。调试时保持功率级断电，不要手动清除 OST、使能驱动或修改 PWM 比较值。
 
 ## 1. 在 CCS 里跑一遍
 
 1. 在 CCS 中构建当前工程，确认编译了 [microinverter_stateM.c](APP/microinverter_stateM.c)，加载本次生成的 `.out`。
 2. 在 [main.c](main.c) 的 `PowerApp_Start();` 这一行设置断点并运行到这里。此时 `PowerApp_Init()` 已完成，Timer1 尚未启动，适合查看或修改初值。
 3. 在 **Expressions** 中添加 `microinverter_stateM`，展开 `Config` 和 `State`。若当前作用域找不到这个静态变量，在 `Microinverter_StateM()` 内暂停，展开 `*p` 查看同一对象。
-4. 保持默认值，继续运行。若已进入 `Run`，可以按第 2 节先停机再起机，重新观察全过程。
+4. 继续运行并确认停在 `Wait`。确认功率级断电后按第 2 节手动起机。
 
 下文的字段名都相对于 `microinverter_stateM`。例如，单独添加运行许可时使用完整表达式 `microinverter_stateM.State.RunEnable`。
 
@@ -26,7 +26,7 @@
 
 ### 开环起机时会看到什么
 
-| 从进入 Wait 起算 | `State.StateM` | `State.RiseStep` | 观察 `State.Ref` |
+| 从运行许可生效起算 | `State.StateM` | `State.RiseStep` | 观察 `State.Ref` |
 | --- | --- | --- | --- |
 | Timer1 首次调用前 | `MICRO_STATE_INIT`（0） | — | 三级均为 0 |
 | 0～1.5 s | `MICRO_STATE_WAIT`（1） | — | 三级保持 0，`State.WaitTicks` 累计到 300 |
@@ -35,7 +35,9 @@
 | 3.0～4.0 s | `MICRO_STATE_RISE`（2） | `RISE_INVERTER`（2） | 下标 2 从 0 升至 1，前两级保持 1 |
 | 4.0 s 以后 | `MICRO_STATE_RUN`（3） | — | `State.Ref` 为 `[1, 1, 1]` |
 
-`State.Ref` 中的 0～1 只表示斜坡进度，不写入 PWM。每级达到 1 后，下一拍开始下一级。只在 `Rise` 时用 `RiseStep` 判断当前启动级。进入 `Run` 后该字段仍保留最后一级。
+Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定。解封后先保持零给定一拍，再每 5 ms 更新一次。LLC 在 Boost 完成时解封，保持起始周期一拍。逆变器仅更新进度。每级达到 1 后，下一拍开始下一级。只在 `Rise` 时用 `RiseStep` 判断当前启动级。进入 `Run` 后该字段仍保留最后一级。
+
+观察 `epwm2_drive_controller.State.LLCTBPRD`，这是最近提交的周期，默认从 125 增至 250。驱动的 `PWM.TBPRD` 和 `PWM.FrequencyHz` 保留目标值。ePWM2 在零点置高、峰值清低，死区前占空比为 50%。调频时比较值不参与输出。周期线性增加，频率按倒数关系下降。
 
 ## 2. 手动停机、起机和重新起机
 
@@ -43,21 +45,21 @@
 
 | 想做什么 | 操作 | 预期结果 |
 | --- | --- | --- |
-| 上电后先不起机 | 在第 1 节的断点处将 `State.RunEnable` 改为 0，再继续运行 | 停在 `Wait`，等待计数为 0 |
+| 上电后先不起机 | 保持默认值 `State.RunEnable = 0` | 停在 `Wait`，等待计数为 0 |
 | 开始起机 | 将 `State.RunEnable` 改为 1 | 先等待 1.5 s，再从 Boost 开始 |
 | 正常停机 | 在 `Rise` 或 `Run` 中将 `State.RunEnable` 改为 0 | 回到 `Wait`，三级给定和计数清零 |
-| 重新起机 | 确认已回到 `Wait`，再将 `State.RunEnable` 改为 1 | 从头等待并依次启动三级 |
+| 重新起机 | 确认已回到 `Wait`，再将 `State.RunEnable` 改为 1 | 从头等待，Boost 从零重新启动 |
 
 ## 3. 状态没有按预期变化时
 
-当前整机状态机不执行软件保护检测。`PowerApp_Start()` 仍在启动时基前检查四路 OST。运行中若输出意外解封，Timer1 不会再检测并自动重新封锁。
+已启动的 Boost 或 LLC 发生 OST 时，状态机在检测到的当拍撤销许可、封锁输出并返回 Wait。每 5 ms 轮询一次，不能代替硬件保护。`PowerApp_Start()` 仍在启动时基前检查四路 OST。运行中若输出意外解封，Timer1 不会再检测并自动重新封锁。
 
 | 现象 | 优先检查 |
 | --- | --- |
 | 一直停在 `Init` | 确认已继续运行并进入 `PowerApp_Timer1_IRQn()`。如果启动时四路 OST 未全部锁存，`PowerApp_Start()` 会重新封锁并提前返回，Timer1 不会启动。 |
 | 一直停在 `Wait` | 检查 `State.RunEnable` 是否连续为 1，观察 `State.WaitTicks` 是否递增。 |
 | 一直停在 `Rise` | 检查 `Config.RiseMode`。闭环函数尚未实现。开环时观察 `State.RiseStep` 和 `State.StepTicks`。 |
-| 已到 `Run`，没有 PWM 波形 | 符合当前设计。确认 `EPwm1Regs.TZFLG.bit.OST` 至 `EPwm4Regs.TZFLG.bit.OST` 均为 1，三级驱动的 `State.Running` 和逆变器的 `State.AutoStart` 均为 0。 |
+| 已到 `Run`，没有 PWM 波形 | ePWM1 和 ePWM2 应有波形。检查两路 OST 和驱动给定。若发生 Trip，先停机并排查故障，状态机不会在斜坡中重复清除 OST。 |
 
 ## 4. 在程序里使用状态机
 

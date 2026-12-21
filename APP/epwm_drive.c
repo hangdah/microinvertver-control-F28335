@@ -12,7 +12,7 @@ static EPWMDriveController epwm1_drive_controller =
     EPWM_DRIVE_1,
     {150000000.0f, 160000.0f, 0.24f, 0.2f},                      // CPU Hz、PWM Hz、占空比、死区 us
     {0},
-    {0.0f, 0U, 0U}
+    {0.0f, 0U, 0U, 0U}
 };
 
 static EPWMDriveController epwm2_drive_controller =
@@ -20,7 +20,7 @@ static EPWMDriveController epwm2_drive_controller =
     EPWM_DRIVE_2,
     {150000000.0f, 300000.0f, 0.5f, 0.1f},                      // CPU Hz、PWM Hz、占空比、死区 us
     {0},
-    {0.0f, 0U, 0U}
+    {0.0f, 0U, 0U, 0U}
 };
 
 static volatile struct EPWM_REGS *EPWMDrive_GetRegs(EPWMDriveController *p);
@@ -59,7 +59,7 @@ static volatile struct EPWM_REGS *EPWMDrive_GetRegs(EPWMDriveController *p)
 }
 
 /**
- * @brief                    读取 Config，换算并装载该路 ePWM 参数。
+ * @brief                    读取 Config 并初始化驱动，Boost 通过比较值调占空比，LLC 固定 50% 调频。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
  * @return                   无。
  * @note                     调用前须关闭中断并冻结时基；初始化后仍保持输出封锁，不开始发波。
@@ -81,6 +81,8 @@ void EPWMDrive_Init(EPWMDriveController *p)
     else
     {
         EPWM2_Init(p->PWM.TBPRD);                              // 配置 LLC 的 ePWM2。
+        p->State.LLCTBPRD = p->PWM.TBPRD;
+        p->PWM.Duty = 0.5f;                                    // 零点置高、峰值清低，比较值不参与调制。
     }
 
     // 保持输出封锁，装载比较值和死区。
@@ -95,12 +97,12 @@ void EPWMDrive_Init(EPWMDriveController *p)
     regs->ETSEL.bit.INTEN = 0;
     EDIS;
 
-    p->State.Duty = p->Config.Duty;                             // 将初始占空比作为在线给定。
+    p->State.Duty = (p->Module == EPWM_DRIVE_1) ? p->Config.Duty : 0.5f;
     p->State.Initialized = 1U;                                  // 标记初始化完成，保持输出封锁。
 }
 
 /**
- * @brief                    根据 Config 换算周期、比较值和死区。
+ * @brief                    根据 Config 换算周期、比较值和死区，预计算周期倒数以避免在线除法。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
  * @return                   无。
  * @note                     Config 为输入，PWM 为输出；本函数不写硬件。
@@ -117,10 +119,11 @@ static void EPWMDrive_PWMValues_Init(EPWMDriveController *p)
     deadTime = p->Config.DeadTimeUs * (p->Config.CPUFrequencyHz / 1000000.0f);
 
     p->PWM.TBPRD = (Uint16)(period + 0.5f);                     // 将周期四舍五入为整数计数。
+    p->PWM.InvTBPRD = 1.0f / (float)p->PWM.TBPRD;
     p->PWM.Compare = DutyToCompare(p->Config.Duty, p->PWM.TBPRD);  // 计算初始比较值。
     p->PWM.DeadTime = (Uint16)(deadTime + 0.5f);                // 将双沿死区换算为整数计数。
     p->PWM.FrequencyHz = p->Config.CPUFrequencyHz / (2.0f * (float)p->PWM.TBPRD);
-    p->PWM.Duty = (float)p->PWM.Compare / (float)p->PWM.TBPRD;  // 按实际比较值计算占空比。
+    p->PWM.Duty = (float)p->PWM.Compare * p->PWM.InvTBPRD;      // 按实际比较值计算占空比。
 }
 
 /**
@@ -158,7 +161,7 @@ void EPWMDrive_Disable(EPWMDriveController *p)
 }
 
 /**
- * @brief                    应用 State.Duty 并同步 Trip 停机状态。
+ * @brief                    同步 Trip 停机状态，仅 Boost 应用在线占空比给定。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
  * @return                   无。
  * @note                     在主循环中调用，不会自动解除输出封锁。
@@ -173,19 +176,26 @@ void EPWMDrive_BackgroundTask(EPWMDriveController *p)
         EPWMDrive_Disable(p);
         return;
     }
-    EPWMDrive_ApplyDuty(p, p->State.Duty);                      // 只读取调试给定，避免轮询回写覆盖调试器刚提交的新值。
+    if (p->Module == EPWM_DRIVE_1)
+    {
+        EPWMDrive_ApplyDuty(p, p->State.Duty);                  // 只读取调试给定，避免轮询回写覆盖调试器刚提交的新值。
+    }
 }
 
 /**
- * @brief                    设置该功率级的在线占空比。
+ * @brief                    设置 Boost 在线占空比，LLC 固定 50% 并忽略调占空比请求。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
  * @return                   无。
- * @note                     须满足 0 < duty < 1，且取整后的比较值位于周期内部。
+ * @note                     比较值须小于周期。仅 Boost 允许零比较值，此时 A 强制低，互补 B 可为高。
  * @note                     更新硬件和在线给定，不覆盖 Config.Duty，也不解除输出封锁。
  */
 void EPWMDrive_SetDuty(EPWMDriveController *p, float duty)
 {
+    if (p->Module == EPWM_DRIVE_2)
+    {
+        return;
+    }
     EPWMDrive_ApplyDuty(p, duty);                               // 将占空比换算为比较值并写入硬件。
     p->State.Duty = duty;                                       // 保存在线给定供前台使用；Config.Duty 仍保留为下次初始化的初值。
 }
@@ -206,7 +216,7 @@ void EPWM1_SetDuty(float duty)
  * @brief                    设置 LLC 的在线占空比。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
  * @return                   无。
- * @note                     内部调用 EPWMDrive_SetDuty，返回值含义相同。
+ * @note                     内部调用 EPWMDrive_SetDuty，LLC 固定 50% 调频模式下忽略此请求。
  */
 void EPWM2_SetDuty(float duty)
 {
@@ -215,7 +225,20 @@ void EPWM2_SetDuty(float duty)
 }
 
 /**
- * @brief                    提交比较值并更新 PWM 结果。
+ * @brief 提交 ePWM2 周期并更新驱动的在线记录，保留配置频率对应的目标周期。
+ * @param[in] period 已由控制层计算并限幅的 TBPRD 计数值。
+ * @return 无。
+ */
+#pragma CODE_SECTION(EPWM2_SetPeriod, ".TI.ramfunc")
+void EPWM2_SetPeriod(Uint16 period)
+{
+    // 影子寄存器在下一个计数零点装载。
+    EPwm2Regs.TBPRD = period;
+    epwm2_drive_controller.State.LLCTBPRD = period;
+}
+
+/**
+ * @brief                    提交比较值并更新 PWM 结果，Boost 进出零占空比时同步切换 AQ 强制状态。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
  * @return                   无。
@@ -231,8 +254,15 @@ static void EPWMDrive_ApplyDuty(EPWMDriveController *p, float duty)
     {
         regs->CMPA.half.CMPA = compare;                         // 写入比较影子寄存器，在底层设定的零点或周期点装载生效。
         regs->CMPB = compare;
+        if ((p->Module == EPWM_DRIVE_1) && ((compare == 0U) || (p->PWM.Compare == 0U)))
+        {
+            // 在计数峰值装载强制状态。零给定时强制死区输入 A 为低，互补 B 可为高。
+            // 退出零给定时先提交非零比较值，再释放强制，等待下数比较事件置位 A。
+            regs->AQSFRC.bit.RLDCSF = 1U;
+            regs->AQCSFRC.bit.CSFA = (compare == 0U) ? 1U : 0U;
+        }
         p->PWM.Compare = compare;
-        p->PWM.Duty = (float)compare / (float)p->PWM.TBPRD;
+        p->PWM.Duty = (float)compare * p->PWM.InvTBPRD;
     }
 }
 

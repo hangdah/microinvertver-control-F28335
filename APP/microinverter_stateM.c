@@ -1,9 +1,9 @@
 /*
  * microinverter_stateM.c
  * Timer1 每 5 ms 推进一次整机状态机。开环起机顺序为 Boost、LLC、逆变器。
- * 软启动进度只保存在本模块中，初始化和正常停机时封锁四路 ePWM。
+ * Boost 调占空比，LLC 调周期，逆变器保持封锁。初始化和正常停机时封锁四路 ePWM。
  *
- * 每拍由 Microinverter_StateM() 调度当前状态，暂不执行软件保护检测。
+ * 每拍由 Microinverter_StateM() 调度当前状态，检查已启动级的 OST，尚未接入采样保护。
  * 正常起机：Init 上电初始化 → Wait 等待许可 → Rise 逐级软启动 → Run 运行。
  * 中途退出：撤销运行许可回到 Wait；Err 仅保留空函数。
  * 下文的“一拍”指一次 Timer1 中断，所有计数器都以 5 ms 为单位。
@@ -40,7 +40,7 @@ static void StateMEnterWait(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 封锁四路 ePWM 输出，保留时基和 ADC 触发。
+ * @brief 封锁四路 ePWM 输出，预置 Boost 零占空比和 LLC 起始周期，保留时基和 ADC 触发。
  * @param[in,out] p 整机句柄，清零 Boost、LLC 和逆变器的软启动给定。
  * @return 无。
  */
@@ -52,6 +52,9 @@ static void StateMDisableAll(MicroinverterStateMController *p)
     EPWMDrive_Disable(GetEPWM1DriveHandle());
     EPWMDrive_Disable(GetEPWM2DriveHandle());
     Inverter_Disable(GetInverterHandle());
+    // 在 OST 封锁期间装载零给定，避免下次解封时沿用停机前的占空比。
+    EPWM1_SetDuty(0.0f);
+    EPWM2_SetPeriod(p->Config.LLCStartTBPRD);
 
     // 停机后各级均从零重新爬升。
     for (i = 0U; i < RISE_STEP_COUNT; i++)
@@ -61,13 +64,14 @@ static void StateMDisableAll(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 由 PowerApp_Init() 在三级驱动初始化后调用一次，默认开环自动起机。
- * @param[out] p 整机句柄，写入软启动参数，计算各级每拍增量并设置为 Init。
+ * @brief 由 PowerApp_Init() 在三级驱动初始化后调用一次，默认开环并等待手动许可。
+ * @param[out] p 整机句柄，计算各级每拍增量，根据 ePWM2 目标周期确定 LLC 斜坡范围并设置为 Init。
  * @return 无。
  */
 void Microinverter_StateM_Init(MicroinverterStateMController *p)
 {
     Uint16 i;
+    Uint16 target = GetEPWM2DriveHandle()->PWM.TBPRD;
 
     // 此时中断尚未开放，清除上次调试留下的给定和计数。
     memset(p, 0, sizeof(*p));
@@ -77,13 +81,17 @@ void Microinverter_StateM_Init(MicroinverterStateMController *p)
     p->Config.RampTicks[RISE_LLC] = 100U;           // LLC 软启动 0.5 s
     p->Config.RampTicks[RISE_INVERTER] = 200U;      // 逆变幅值软启动 1 s
 
+    // LLC 倍频启动对应目标周期的一半，奇数向上取整，避免起始频率超过两倍。
+    p->Config.LLCStartTBPRD = (target >> 1) + (target & 1U);
+    p->Config.LLCDeltaTBPRD = target - p->Config.LLCStartTBPRD;
+
     // 在开放中断前计算各级拍数的倒数，Timer1 中断内只需乘法即可得到进度。
     for (i = 0U; i < RISE_STEP_COUNT; i++)
     {
         p->Config.RampStep[i] = 1.0f / (float)p->Config.RampTicks[i];
     }
 
-    p->State.RunEnable = 1U;                       // 置 1 允许自动起机，置 0 可保持停机
+    p->State.RunEnable = 0U;                       // 手动置 1 后才开始等待计时
     p->State.StateM = MICRO_STATE_INIT;
 }
 
@@ -99,7 +107,7 @@ static void StateMInit(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 执行 Wait 状态，运行许可连续有效达到设定时间后进入 Rise。
+ * @brief 运行许可连续有效达到设定时间后进入 Rise，仅开环模式解除 Boost 的 OST。
  * @param[in,out] p 整机句柄，读取运行许可和等待拍数，更新等待计数及状态。
  * @return 无。
  */
@@ -112,15 +120,19 @@ static void StateMWait(MicroinverterStateMController *p)
         return;
     }
 
-    // 默认配置下，第 300 拍只切换状态，下一拍才计算 Boost 的第一个给定值。
+    // 零给定已在等待期间生效。仅在离开 Wait 时解封一次，下一拍再增加占空比。
     if (++p->State.WaitTicks >= p->Config.WaitTicks)
     {
+        if (p->Config.RiseMode == RISE_OPEN_LOOP)
+        {
+            EPWMDrive_Start(GetEPWM1DriveHandle());
+        }
         p->State.StateM = MICRO_STATE_RISE;
     }
 }
 
 /**
- * @brief 每 5 ms 更新当前级的软启动进度，执行对应的开环控制分支后再判断是否切级。
+ * @brief 每 5 ms 更新当前级进度，Boost 线性升占空比，LLC 线性增加周期实现降频。
  * @param[in,out] p 整机句柄，读取当前级拍数和每拍增量，更新进度和启动步骤，三级完成后进入 Run。
  * @return 无。
  */
@@ -149,12 +161,17 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
     {
         case RISE_BOOST:
         {
-            // TODO: 根据 p->State.Ref[RISE_BOOST] 计算并下发 Boost 开环给定。
+            EPWMDriveController *boost = GetEPWM1DriveHandle();
+            // Config.Duty 保留开环目标，最后一拍 Ref 为 1，后续级不再改写 Boost。
+            EPWMDrive_SetDuty(boost, boost->Config.Duty * p->State.Ref[RISE_BOOST]);
             break;
         }
         case RISE_LLC:
         {
-            // TODO: 根据 p->State.Ref[RISE_LLC] 计算并下发 LLC 开环给定。
+            // 周期从起始值增加到目标值，增量四舍五入到整数计数。
+            Uint16 period = p->Config.LLCStartTBPRD
+                          + (Uint16)(p->Config.LLCDeltaTBPRD * p->State.Ref[RISE_LLC] + 0.5f);
+            EPWM2_SetPeriod(period);
             break;
         }
         case RISE_INVERTER:
@@ -171,6 +188,11 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
     }
 
     p->State.StepTicks = 0U;
+    if (step == RISE_BOOST)
+    {
+        // 起始周期已在封锁期间装载。只在切入 LLC 时解封一次，下一拍再增加周期。
+        EPWMDrive_Start(GetEPWM2DriveHandle());
+    }
     if (step == RISE_INVERTER)
     {
         p->State.StateM = MICRO_STATE_RUN;
@@ -244,13 +266,20 @@ static void StateMErr(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 每 5 ms 调度一次当前状态，各状态自行处理正常切换。
+ * @brief 每 5 ms 检查已启动级的 OST 并调度当前状态，硬件跳闸时撤销运行许可。
  * @param[in,out] p 整机句柄，状态处理函数按需更新运行进度和下一状态。
  * @return 无。
  */
 #pragma CODE_SECTION(Microinverter_StateM, ".TI.ramfunc")
 void Microinverter_StateM(MicroinverterStateMController *p)
 {
+    // 未启动级的 OST 为正常封锁。已启动级跳闸时由 Rise 或 Run 联动停机，禁止继续解封。
+    if (((GetEPWM1DriveHandle()->State.Running != 0U) && (EPwm1Regs.TZFLG.bit.OST != 0U)) ||
+        ((GetEPWM2DriveHandle()->State.Running != 0U) && (EPwm2Regs.TZFLG.bit.OST != 0U)))
+    {
+        p->State.RunEnable = 0U;
+    }
+
     // 每拍只执行一个状态。状态处理函数即使修改了 StateM，新状态也要等下一拍才执行。
     switch (p->State.StateM)
     {

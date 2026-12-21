@@ -127,6 +127,11 @@ void EPWM1_ADCTrigger_Init(void)
     EDIS;
 }
 
+/**
+ * @brief 初始化 LLC 的 ePWM2 时基、固定 50% 调制、互补死区和输出封锁。
+ * @param[in] tbprd 增减计数模式的初始周期计数。
+ * @return 无。
+ */
 void EPWM2_Init(Uint16 tbprd)
 {
 
@@ -150,10 +155,10 @@ void EPWM2_Init(Uint16 tbprd)
     EPwm2Regs.CMPCTL.bit.LOADAMODE = CC_CTR_ZERO_PRD;
     EPwm2Regs.CMPCTL.bit.LOADBMODE = CC_CTR_ZERO_PRD;
 
-    // Action qualifier: match the EPWM1 output actions.
-    EPwm2Regs.AQCTLA.bit.ZRO = AQ_NO_ACTION;
-    EPwm2Regs.AQCTLA.bit.CAU = AQ_CLEAR;
-    EPwm2Regs.AQCTLA.bit.CAD = AQ_SET;
+    // 上数和下数各占半个周期，周期计数为奇数时死区前占空比仍为 50%。
+    EPwm2Regs.AQCTLA.all = 0U;               // 清除原动作，比较事件不参与调制。
+    EPwm2Regs.AQCTLA.bit.ZRO = AQ_SET;       // 零点置高，上数期间保持高电平。
+    EPwm2Regs.AQCTLA.bit.PRD = AQ_CLEAR;     // 峰值置低，下数期间保持低电平。
     EPwm2Regs.AQCTLB.bit.ZRO = AQ_NO_ACTION;
     EPwm2Regs.AQCTLB.bit.CBU = AQ_CLEAR;
     EPwm2Regs.AQCTLB.bit.CBD = AQ_SET;

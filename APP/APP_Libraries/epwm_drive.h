@@ -27,11 +27,12 @@ typedef struct
 // 生效参数和换算结果，仅用于观察，不直接调参。
 typedef struct
 {
-    Uint16 TBPRD;                                               // 增减计数模式的周期计数
+    Uint16 TBPRD;                                               // 配置频率对应的目标周期，LLC 调频期间保持不变
     Uint16 Compare;                                             // 已提交给 CMPA/CMPB 的比较计数
     Uint16 DeadTime;                                            // 已换算的 TBCLK 计数
-    float FrequencyHz;                                          // TBPRD 取整后的实际频率
+    float FrequencyHz;                                          // 目标周期取整后的频率，非 LLC 瞬时频率
     float Duty;                                                 // 比较值取整后的占空比，不含死区影响
+    float InvTBPRD;                                             // 周期计数的倒数，供在线换算使用
 } EPWMDrivePwmValues;
 
 // 在线给定及状态；volatile 保证程序每次实际读取字段值。
@@ -40,6 +41,7 @@ typedef struct
     volatile float Duty;                                        // 运行时给定，当前前台不轮询此字段
     volatile Uint16 Initialized;                                // 1：已完成初始化；0：未初始化
     volatile Uint16 Running;                                    // 软件使能标志，不等于硬件的实时输出电平
+    volatile Uint16 LLCTBPRD;                                  // ePWM2 最近提交的周期计数
 } EPWMDriveRunState;
 
 // 每个功率级持有独立对象，各接口的 p 均指向此句柄。
@@ -103,7 +105,7 @@ void EPWMDrive_BackgroundTask(EPWMDriveController *p);
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
  * @return                   无。
- * @note                     须满足 0 < duty < 1，且取整后的比较值位于周期内部。
+ * @note                     比较值须小于周期。仅 Boost 允许零比较值，此时 A 强制低，互补 B 可为高。
  * @note                     更新硬件和在线给定，不覆盖 Config.Duty，也不解除输出封锁。
  */
 void EPWMDrive_SetDuty(EPWMDriveController *p, float duty);
@@ -120,8 +122,11 @@ void EPWM1_SetDuty(float duty);
  * @brief                    设置 LLC 的在线占空比。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
  * @return                   无。
- * @note                     内部调用 EPWMDrive_SetDuty，返回值含义相同。
+ * @note                     内部调用 EPWMDrive_SetDuty，LLC 固定 50% 调频模式下忽略此请求。
  */
 void EPWM2_SetDuty(float duty);
+
+// 提交 ePWM2 周期计数，调用方负责按允许的频率范围限幅。
+void EPWM2_SetPeriod(Uint16 period);
 
 #endif /* APP_APP_LIBRARIES_EPWM_DRIVE_H_ */

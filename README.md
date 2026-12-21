@@ -13,12 +13,12 @@
 
 ## 当前阶段：整机软启动状态机调试
 
-时基运行，ePWM1 至 ePWM4 的 A/B 输出均由 Trip-Zone 单次关断（OST）强制为低。禁止逆变器自动启动，不启用 ePWM3 中断。整机状态机默认按时间开环软启动，从 `Wait` 到 `Run` 共 4 s，四路输出保持封锁。通过 `Config.RiseMode` 可选择闭环软启动，闭环函数暂时留空，状态停在 `Rise`。尚未接入真实采样闭环和整机电气保护。调试方法见 [StateM.md](StateM.md)。
+上电后时基运行，四路 ePWM 由 OST 封锁，默认停在 `Wait`。开环模式下手动置 `State.RunEnable = 1` 并连续等待 1.5 s 后，仅解除 ePWM1 封锁。此时 A 为低，互补 B 可持续为高。Boost 在 1 s 内从零升至驱动 `Config.Duty`，随后解除 ePWM2 封锁，LLC 在 0.5 s 内从 600 kHz 降到 300 kHz。逆变器仅推进软件进度，ePWM3/4 保持封锁。禁止逆变器自动启动，不启用 ePWM3 中断。闭环模式停在 `Rise`，不解封。尚未接入真实采样闭环和整机电气保护。调试方法见 [StateM.md](StateM.md)。
 
 | 中断入口 | 触发与周期 | 当前操作 |
 | --- | --- | --- |
 | `ADC_IRQn()` | ePWM1 零点 SOCA → SEQ1 → PIE 1.6，约 160 kHz | 复位 SEQ1、清标志、应答 PIE |
-| `PowerApp_Timer1_IRQn()` | CPU Timer1 → INT13，5 ms | 调度整机状态机、清除 Timer1 标志，暂不执行软件保护检测 |
+| `PowerApp_Timer1_IRQn()` | CPU Timer1 → INT13，5 ms | 调度整机状态机、清除 Timer1 标志，检查已启动级的 OST，尚未接入采样保护 |
 
 每次触发先同步采 A0/B0，再同步采 A1/B1，对应 `AdcRegs.ADCRESULT0` 至 `ADCRESULT3`。未绑定物理量。SOCB 和 SEQ2 中断关闭。原 `adc_isr()` 与 `Timer1_IRQn()` 保留但不挂载。
 
@@ -73,7 +73,7 @@ ePWM3/ePWM4 使用相同的 `TBPRD` 和 TBCLK 分频。同步后，ePWM3 从零�
 
 ### 验证状态
 
-已用 TI C2000 22.6.1.LTS 和 `F28335.cmd` 编译链接。板上尚需验证启动瞬间及持续运行时各输出保持封锁、ADC 中断周期约 6.25 μs、Timer1 周期约 5 ms，确认无漏采。当前不能通过功率输出引脚观察载波相位。
+板上尚需验证上电封锁、Boost 零给定解封、LLC 倍频启动和降频、两级首脉冲、互补死区、停机及 Trip 行为，并检查 ADC 中断周期约 6.25 μs、Timer1 周期约 5 ms，确认无漏采。
 
 ## 句柄结构
 
@@ -93,4 +93,4 @@ ePWM3/ePWM4 使用相同的 `TBPRD` 和 TBCLK 分频。同步后，ePWM3 从零�
 | `State` | 初始化和运行状态；ePWM1/2 另含在线给定 `Duty` |
 | `SineTable` | 仅逆变器具有，保存 1000 点正弦表 |
 
-初始化和占空比设置接口直接应用给定值，不返回成功码。调用方负责提供有效句柄和参数，确保频率为正、周期和死区在寄存器范围内，且占空比取整后满足 `0 < Compare < TBPRD`。`State.Initialized` 只表示初始化流程已执行完成。当前主流程不调用 `EPWM1_SetDuty()` 和 `EPWM2_SetDuty()`。
+LLC 固定占空比调频期间忽略占空比设置请求。其余情况下初始化和占空比设置接口直接应用给定值，不返回成功码。调用方负责提供有效句柄和参数，确保频率为正、周期和死区在寄存器范围内，且占空比取整后满足 `0 < Compare < TBPRD`。`State.Initialized` 只表示初始化流程已执行完成。仅 Boost 在线给定允许取整到零，此时 AQ 强制 A 低。停机仍须通过 OST 关闭两路。
