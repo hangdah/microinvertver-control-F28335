@@ -2,7 +2,7 @@
 
 默认停在 `Wait`。开环模式下，从手动给出运行许可算起约 4 秒后进入 `MICRO_STATE_RUN`。
 
-> 手动许可后依次解除 ePWM1、ePWM2 封锁。Boost 零给定时 A 低、B 可持续为高。ePWM3/4 保持封锁。调试时保持功率级断电，不要手动清除 OST、使能驱动或修改 PWM 比较值。
+> 开环软启动逐级解封，直接启动在同一拍解封四路。Boost 零给定时 A 低、B 可持续为高。逆变器零参考幅值时仍有载波开关动作。调试时保持功率级断电，不要手动清除 OST、使能驱动或修改 PWM 比较值。
 
 ## 1. 在 CCS 里跑一遍
 
@@ -13,7 +13,7 @@
 
 下文的字段名都相对于 `microinverter_stateM`。例如，单独添加运行许可时使用完整表达式 `microinverter_stateM.State.RunEnable`。
 
-### 选择软启动模式
+### 选择启动模式
 
 在上述断点处设置 `microinverter_stateM.Config.RiseMode`。要修改默认模式，改 [Microinverter_StateM_Init()](APP/microinverter_stateM.c) 中的 `p->Config.RiseMode` 并重新构建。
 
@@ -21,8 +21,11 @@
 | --- | --- | --- |
 | `RISE_OPEN_LOOP`（0，默认） | `StateMRiseOpenLoop()` | 依次推进 Boost、LLC、逆变器的给定，完成后进入 `Run` |
 | `RISE_CLOSED_LOOP`（1） | `StateMRiseClosedLoop()` | 函数留空。等待结束后停在 `Rise`，三级给定保持为 0，仍可停机 |
+| `RISE_DIRECT`（2） | `StateMRiseDirect()` | 进入 `Rise` 后直接按目标启动，不执行斜坡 |
 
-每拍按当前配置选择函数。切换模式前先停机，回到 `Wait` 后再修改，避免沿用上一模式的进度。
+在 `Wait` 且 `State.RunEnable = 0` 时选择模式。`StateMRise()` 每拍读取 `Config.RiseMode`，启动过程中请勿切换模式。
+
+直接启动在 `Rise` 首拍预置 Boost 和 LLC 目标。下一拍同步检查通过后解封四路，逆变器从正弦零点按完整调制度启动，三级 `State.Ref` 均为 1。当前目标为 24% 占空比、300 kHz 和 0.78 调制度。同步失败时撤销许可并保持封锁。
 
 ### 开环起机时会看到什么
 
@@ -35,9 +38,11 @@
 | 3.0～4.0 s | `MICRO_STATE_RISE`（2） | `RISE_INVERTER`（2） | 下标 2 从 0 升至 1，前两级保持 1 |
 | 4.0 s 以后 | `MICRO_STATE_RUN`（3） | — | `State.Ref` 为 `[1, 1, 1]` |
 
-Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定。解封后先保持零给定一拍，再每 5 ms 更新一次。LLC 在 Boost 完成时解封，保持起始周期一拍。逆变器仅更新进度。每级达到 1 后，下一拍开始下一级。只在 `Rise` 时用 `RiseStep` 判断当前启动级。进入 `Run` 后该字段仍保留最后一级。
+Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定。解封后先保持零给定一拍，再每 5 ms 更新一次。LLC 在 Boost 完成时解封，保持起始周期一拍。LLC 完成时检查 ePWM2/3/4 的 SYNCI 标志。未全部置位则撤销许可并停机。同步就绪后，逆变器从零幅值启动。每级达到 1 后，下一拍开始下一级。只在 `Rise` 时用 `RiseStep` 判断当前启动级。进入 `Run` 后该字段仍保留最后一级。
 
 观察 `epwm2_drive_controller.State.LLCTBPRD`，这是最近提交的周期，默认从 125 增至 250。驱动的 `PWM.TBPRD` 和 `PWM.FrequencyHz` 保留目标值。ePWM2 在零点置高、峰值清低，死区前占空比为 50%。调频时比较值不参与输出。周期线性增加，频率按倒数关系下降。
+
+观察 `inverter_controller.State.AmplitudeScale`，默认每 5 ms 增加 0.005，1 s 到达 1。正弦表已含调制度 0.78，倍频模式保留 0.5 偏置。ePWM3 每 20 μs 查一次表，1000 点对应 50 Hz。进入 Run 后继续按完整幅值更新。
 
 ## 2. 手动停机、起机和重新起机
 
@@ -46,20 +51,20 @@ Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定�
 | 想做什么 | 操作 | 预期结果 |
 | --- | --- | --- |
 | 上电后先不起机 | 保持默认值 `State.RunEnable = 0` | 停在 `Wait`，等待计数为 0 |
-| 开始起机 | 将 `State.RunEnable` 改为 1 | 先等待 1.5 s，再从 Boost 开始 |
+| 开始起机 | 将 `State.RunEnable` 改为 1 | 等待 1.5 s 后按选定模式启动 |
 | 正常停机 | 在 `Rise` 或 `Run` 中将 `State.RunEnable` 改为 0 | 回到 `Wait`，三级给定和计数清零 |
-| 重新起机 | 确认已回到 `Wait`，再将 `State.RunEnable` 改为 1 | 从头等待，Boost 从零重新启动 |
+| 重新起机 | 确认已回到 `Wait`，再将 `State.RunEnable` 改为 1 | 重新等待并进入 `Rise` |
 
 ## 3. 状态没有按预期变化时
 
-已启动的 Boost 或 LLC 发生 OST 时，状态机在检测到的当拍撤销许可、封锁输出并返回 Wait。每 5 ms 轮询一次，不能代替硬件保护。`PowerApp_Start()` 仍在启动时基前检查四路 OST。运行中若输出意外解封，Timer1 不会再检测并自动重新封锁。
+逆变桥任一路 OST 触发后，ePWM3 中断检测到时封锁两桥臂并关闭查表中断。任一已启动级跳闸时，状态机在检测到的当拍撤销许可、封锁输出并返回 Wait。每 5 ms 轮询一次，不能代替硬件保护。`PowerApp_Start()` 仍在启动时基前检查四路 OST。运行中若输出意外解封，Timer1 不会再检测并自动重新封锁。
 
 | 现象 | 优先检查 |
 | --- | --- |
 | 一直停在 `Init` | 确认已继续运行并进入 `PowerApp_Timer1_IRQn()`。如果启动时四路 OST 未全部锁存，`PowerApp_Start()` 会重新封锁并提前返回，Timer1 不会启动。 |
 | 一直停在 `Wait` | 检查 `State.RunEnable` 是否连续为 1，观察 `State.WaitTicks` 是否递增。 |
 | 一直停在 `Rise` | 检查 `Config.RiseMode`。闭环函数尚未实现。开环时观察 `State.RiseStep` 和 `State.StepTicks`。 |
-| 已到 `Run`，没有 PWM 波形 | ePWM1 和 ePWM2 应有波形。检查两路 OST 和驱动给定。若发生 Trip，先停机并排查故障，状态机不会在斜坡中重复清除 OST。 |
+| 已到 `Run`，没有 PWM 波形 | 检查四路 OST、驱动给定和逆变器的 `State.Index` 是否推进。若发生 Trip，先停机并排查故障，状态机不会在斜坡中重复清除 OST。 |
 
 ## 4. 在程序里使用状态机
 
@@ -70,7 +75,7 @@ Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定�
 | [PowerApp_Init()](APP/power_app.c)，三级驱动初始化后 | `Microinverter_StateM_Init(GetMicroinverterStateMHandle());` |
 | [PowerApp_Timer1_IRQn()](APP/timer1.c)，每 5 ms 一次 | `Microinverter_StateM(GetMicroinverterStateMHandle());` |
 
-`Microinverter_StateM()` 只分派五个状态。软启动模式由 `StateMRise()` 选择，正常停机由 `StateMRise()` 和 `StateMRun()` 各自处理。`StateMErr()` 保留为空函数，目前没有自动进入 `Err` 的路径。
+`Microinverter_StateM()` 只分派五个状态。`StateMWait()` 只负责等待，三种启动模式统一由 `StateMRise()` 分派，正常停机由 `StateMRise()` 和 `StateMRun()` 各自处理。`StateMErr()` 保留为空函数，目前没有自动进入 `Err` 的路径。
 
 其他模块需要发出命令时，包含 [microinverter_stateM.h](APP/APP_Libraries/microinverter_stateM.h)，通过同一个句柄操作。例如，下面的函数可用于处理一次正常停机请求。
 

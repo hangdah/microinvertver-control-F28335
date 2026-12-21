@@ -58,7 +58,7 @@ InverterController *GetInverterHandle(void)
 }
 
 /**
- * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，禁用更新中断。
+ * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，保持查表中断关闭。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
  * @note                     调用前须关闭中断并冻结时基；使用当前 Config，不恢复默认值。
@@ -68,8 +68,8 @@ InverterController *GetInverterHandle(void)
 void Inverter_Init(InverterController *p)
 {
     inverter_handle = p;                                        // 绑定前台和中断共用的逆变器句柄。
-    Inverter_Disable(p);                                        // 封锁逆变桥并取消自动启动。
     p->State.Initialized = 0U;                                  // 标记正在初始化。
+    Inverter_Disable(p);                                        // 封锁逆变桥并取消自动启动。
     p->State.StartupTicks = 0U;                                 // 清零启动等待计数。
     p->State.Index = 0U;                                        // 正弦表从首点开始。
 
@@ -127,10 +127,10 @@ static void Inverter_PWMValues_Init(InverterController *p)
 }
 
 /**
- * @brief                    配置逆变主模块 ePWM3，关闭查表更新中断。
+ * @brief                    配置逆变主模块 ePWM3，注册零点查表中断，启动逆变桥时再开启事件。
  * @param[in] p              逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     保留载波时基及同步配置，不注册 ePWM3 中断。
+ * @note                     保留载波时基及同步配置，不开启 ADC 触发。
  */
 static void Inverter_EPWM3_Init(InverterController *p)
 {
@@ -181,8 +181,12 @@ static void Inverter_EPWM3_Init(InverterController *p)
     EPwm3Regs.ETSEL.bit.SOCAEN = 0;                             // 只有 ePWM1 触发 ADC。
     EPwm3Regs.ETSEL.bit.SOCBEN = 0;
     EPwm3Regs.ETSEL.bit.INTEN = 0;
+    EPwm3Regs.ETSEL.bit.INTSEL = ET_CTR_ZERO;
+    EPwm3Regs.ETPS.bit.INTPRD = ET_1ST;
     EPwm3Regs.ETCLR.bit.INT = 1;
-    PieCtrlRegs.PIEIER3.bit.INTx3 = 0;
+    PieVectTable.EPWM3_INT = &Inverter_EPWM3_ISR;
+    PieCtrlRegs.PIEIER3.bit.INTx3 = 1;
+    IER |= M_INT3;
     EDIS;
     InitEPwm3Gpio();                                            // 配置 ePWM3A/ePWM3B 对应的 GPIO 复用。
 }
@@ -248,10 +252,38 @@ static void Inverter_EPWM4_Init(InverterController *p)
 }
 
 /**
- * @brief                    封锁 ePWM3/4 输出并取消自动启动。
+ * @brief 同步就绪后从零幅值解封 ePWM3/4，开启逐点查表中断。
+ * @param[in,out] p 逆变器句柄，复位查表索引和幅值比例，设置运行标志。
+ * @return 1 表示已提交启动，0 表示同步未就绪，保持封锁。
+ */
+Uint16 Inverter_Start(InverterController *p)
+{
+    // 沿用原有载波同步条件，避免两桥臂在相位未建立时启动。
+    if ((EPwm2Regs.TBSTS.bit.SYNCI == 0U) ||
+        (EPwm3Regs.TBSTS.bit.SYNCI == 0U) ||
+        (EPwm4Regs.TBSTS.bit.SYNCI == 0U))
+    {
+        return 0U;
+    }
+
+    // 零幅值比较值已在封锁期间装载，首次查表从正弦零点开始。
+    p->State.Index = 0U;
+    p->State.AmplitudeScale = 0.0f;
+    p->State.Running = 1U;
+    EALLOW;
+    EPwm3Regs.TZCLR.bit.OST = 1;
+    EPwm4Regs.TZCLR.bit.OST = 1;
+    EDIS;
+    EPwm3Regs.ETCLR.bit.INT = 1;
+    EPwm3Regs.ETSEL.bit.INTEN = 1;
+    return 1U;
+}
+
+/**
+ * @brief                    封锁 ePWM3/4 输出并关闭查表中断，复位正弦幅值。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     不停止时基或中断。
+ * @note                     保留时基，使零幅值比较值在下次启动前生效。
  */
 void Inverter_Disable(InverterController *p)
 {
@@ -260,9 +292,16 @@ void Inverter_Disable(InverterController *p)
     EPwm3Regs.TZFRC.bit.OST = 1;
     EPwm4Regs.TZFRC.bit.OST = 1;
     EDIS;
+    EPwm3Regs.ETSEL.bit.INTEN = 0;
     // 取消本次自动启动，前台不会在主动停机后自行恢复输出。
     p->State.Running = 0U;
     p->State.AutoStart = 0U;
+    p->State.AmplitudeScale = 0.0f;
+    if (p->State.Initialized != 0U)
+    {
+        // 停机后清除上次查表留下的比较值，倍频模式保留中点偏置。
+        Inverter_UpdatePWM(p, (p->PWM.ModulationMode == INVERTER_MODULATION_UNIPOLAR) ? 0.0f : 0.5f);
+    }
 }
 
 /**
@@ -301,7 +340,7 @@ void Inverter_BackgroundTask(InverterController *p)
 }
 
 /**
- * @brief                    处理 ePWM3 零点中断：等待时计数，运行时逐点更新 PWM。
+ * @brief                    每次 ePWM3 计数到零时查表，按当前幅值比例更新两桥臂的 PWM。
  * @return                   无。
  * @note                     默认 50 kHz，每 20 us 执行一次；主循环不应直接调用。
  */
@@ -332,7 +371,7 @@ interrupt void Inverter_EPWM3_ISR(void)
                 {
                     p->State.Index = 0U;
                 }
-                // 先用当前表点更新比较值，再将索引移到下一点。
+                // 更新函数按当前幅值比例缩放表点，调节幅值不改变查表速度。
                 Inverter_UpdatePWM(p, p->SineTable[p->State.Index]);
                 p->State.Index++;
             }
@@ -372,9 +411,9 @@ static void Inverter_GenerateSineTable(InverterController *p)
 }
 
 /**
- * @brief                    将当前调制表点转换为两路比较值和桥臂电平。
+ * @brief                    按幅值比例缩放正弦分量，再限幅并更新两桥臂的比较值和电平。
  * @param[in] p              逆变器句柄，包含配置、生效参数和运行状态。
- * @param[in] modulationValue普通单极性为有符号调制量，倍频模式为含偏置的占空比。
+ * @param[in] modulationValue 普通单极性为有符号调制量，倍频模式为含偏置的占空比。
  * @return                   无。
  * @note                     普通单极性输入有符号调制量；倍频模式输入已含偏置的占空比。
  */
@@ -384,7 +423,8 @@ static void Inverter_UpdatePWM(InverterController *p, float modulationValue)
 
     if (p->PWM.ModulationMode == INVERTER_MODULATION_UNIPOLAR)
     {
-        // 普通单极性先按初始化时保存的正负调制限幅约束输入。
+        // 普通单极性表以零为中心，直接缩放后再限幅。
+        modulationValue *= p->State.AmplitudeScale;
         if (modulationValue > p->PWM.ModulationMax)
         {
             modulationValue = p->PWM.ModulationMax;
@@ -414,7 +454,8 @@ static void Inverter_UpdatePWM(InverterController *p, float modulationValue)
     }
     else
     {
-        // 倍频表已含 0.5 偏置，直接按占空比限幅，不再额外加偏置。
+        // 倍频表以 0.5 为中心，只缩放交流分量，零幅值时两路均为 50%。
+        modulationValue = 0.5f + (modulationValue - 0.5f) * p->State.AmplitudeScale;
         if (modulationValue > p->PWM.DutyMax)
         {
             modulationValue = p->PWM.DutyMax;

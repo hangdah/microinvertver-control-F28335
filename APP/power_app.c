@@ -36,7 +36,7 @@ void PowerApp_Init(void)
 {
     MCU_Init();                                                 // 准备系统时钟和 RAM 运行函数。
     EPWM_TimeBase_Freeze();                                     // 冻结时基，避免配置过程中发波。
-    Interrupt_Init();                                           // 重置中断，随后绑定 ADC 和 Timer1 入口。
+    Interrupt_Init();                                           // 重置中断，随后绑定 ePWM3、ADC 和 Timer1 入口。
 
     EPWMDrive_Init(GetEPWM1DriveHandle());                      // 初始化 Boost，保持输出封锁。
     EPWMDrive_Init(GetEPWM2DriveHandle());                      // 初始化 LLC，保持输出封锁。
@@ -112,7 +112,7 @@ static void MCU_Init(void)
 /**
  * @brief                    初始化 PIE 和 CPU 中断基础设施。
  * @return                   无。
- * @note                     仅由 ADC 和 Timer1 注册应用中断。
+ * @note                     各模块随后注册 ADC、Timer1 和 ePWM3 中断。
  */
 static void Interrupt_Init(void)
 {

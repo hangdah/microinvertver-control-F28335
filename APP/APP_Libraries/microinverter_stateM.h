@@ -1,6 +1,6 @@
 /*
  * microinverter_stateM.h
- * 整机五态调度。开环模式下 Boost 调占空比，LLC 调周期。
+ * 整机五态调度。开环模式下 Boost 调占空比，LLC 调周期，逆变器调正弦幅值。
  */
 
 #ifndef APP_APP_LIBRARIES_MICROINVERTER_STATEM_H_
@@ -13,14 +13,15 @@ typedef enum
     MICRO_STATE_INIT,                       // 上电初始化
     MICRO_STATE_WAIT,                       // 等待起机条件连续满足
     MICRO_STATE_RISE,                       // 三级依次软启动
-    MICRO_STATE_RUN,                        // 运行，Boost 和 LLC 保持目标，逆变器仍封锁
+    MICRO_STATE_RUN,                        // 运行，三级保持开环目标
     MICRO_STATE_ERR                         // 预留，当前无进入路径
 } MicroinverterState;
 
 typedef enum
 {
     RISE_OPEN_LOOP = 0,                     // 开环，按时间推进
-    RISE_CLOSED_LOOP                        // 闭环，预留
+    RISE_CLOSED_LOOP,                       // 闭环，预留
+    RISE_DIRECT = 2                         // 等待结束后按目标值直接启动三级
 } MicroinverterRiseMode;
 
 // 顺序同时对应 RampTicks 和 Ref 的数组下标。
@@ -35,7 +36,7 @@ typedef enum
 // 等待和斜坡时间以 Timer1 的 5 ms 中断为一拍，LLC 周期以 TBCLK 计数。
 typedef struct
 {
-    MicroinverterRiseMode RiseMode;         // 起机前选择开环或闭环
+    MicroinverterRiseMode RiseMode;         // 停机时选择开环、闭环或直接启动
     Uint16 WaitTicks;                       // 起机等待拍数
     Uint16 RampTicks[RISE_STEP_COUNT];      // 各级斜坡所需拍数，至少为 1 拍
     float RampStep[RISE_STEP_COUNT];        // 初始化时按拍数换算的每拍归一化增量
@@ -65,7 +66,7 @@ MicroinverterStateMController *GetMicroinverterStateMHandle(void);
 // 在三级驱动初始化后、开放中断前调用一次。
 void Microinverter_StateM_Init(MicroinverterStateMController *p);
 
-// 每 5 ms 调度一次当前状态，开环模式依次使能 Boost 和 LLC。
+// 每 5 ms 调度一次当前状态，开环模式依次使能 Boost、LLC 和逆变器。
 void Microinverter_StateM(MicroinverterStateMController *p);
 
 #endif /* APP_APP_LIBRARIES_MICROINVERTER_STATEM_H_ */

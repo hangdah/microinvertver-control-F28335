@@ -13,12 +13,33 @@
 
 ## 当前阶段：整机软启动状态机调试
 
-上电后时基运行，四路 ePWM 由 OST 封锁，默认停在 `Wait`。开环模式下手动置 `State.RunEnable = 1` 并连续等待 1.5 s 后，仅解除 ePWM1 封锁。此时 A 为低，互补 B 可持续为高。Boost 在 1 s 内从零升至驱动 `Config.Duty`，随后解除 ePWM2 封锁，LLC 在 0.5 s 内从 600 kHz 降到 300 kHz。逆变器仅推进软件进度，ePWM3/4 保持封锁。禁止逆变器自动启动，不启用 ePWM3 中断。闭环模式停在 `Rise`，不解封。尚未接入真实采样闭环和整机电气保护。调试方法见 [StateM.md](StateM.md)。
+### 系统状态机
+
+Timer1 每 5 ms 调度一次 [Microinverter_StateM()](APP/microinverter_stateM.c)。三种启动模式都经过 `Rise`。
+
+```text
+Init  上电初始化，封锁四路 ePWM
+  ↓
+Wait  等待 RunEnable = 1 连续保持 1.5 s
+  ↓
+Rise  按 Config.RiseMode 选择启动方式
+  ├─ RISE_OPEN_LOOP    开环（默认）→ Boost 1 s → LLC 0.5 s → Inverter 1 s → Run
+  ├─ RISE_CLOSED_LOOP  闭环（预留）→ 保持封锁，停在 Rise
+  └─ RISE_DIRECT       直接启动 → 预置目标 → 同步检查通过后解封四路 → Run
+
+Run   三级保持运行目标
+Err   故障状态预留，尚未接入
+```
+
+在 `Rise` 或 `Run` 中撤销运行许可、检测到已启动级跳闸或逆变器启动同步检查失败时，封锁全部输出并返回 `Wait`。尚未接入采样闭环和完整电气保护。调试方法见 [StateM.md](StateM.md)。
+
+### 中断调度
 
 | 中断入口 | 触发与周期 | 当前操作 |
 | --- | --- | --- |
 | `ADC_IRQn()` | ePWM1 零点 SOCA → SEQ1 → PIE 1.6，约 160 kHz | 复位 SEQ1、清标志、应答 PIE |
 | `PowerApp_Timer1_IRQn()` | CPU Timer1 → INT13，5 ms | 调度整机状态机、清除 Timer1 标志，检查已启动级的 OST，尚未接入采样保护 |
+| `Inverter_EPWM3_ISR()` | ePWM3 零点 → PIE 3.3，50 kHz | 逆变器启动后逐点查表、缩放正弦幅值、更新两桥臂，检测逆变桥 OST |
 
 每次触发先同步采 A0/B0，再同步采 A1/B1，对应 `AdcRegs.ADCRESULT0` 至 `ADCRESULT3`。未绑定物理量。SOCB 和 SEQ2 中断关闭。原 `adc_isr()` 与 `Timer1_IRQn()` 保留但不挂载。
 
@@ -28,7 +49,7 @@
 main.c                       程序入口
 └─ APP/power_app.c           系统初始化、时基和中断启动、后台任务
    ├─ APP/epwm_drive.c       ePWM1/2 共用驱动，分别管理 Boost 和 LLC
-   ├─ APP/inverter.c         ePWM3/4 初始化及正弦表生成
+   ├─ APP/inverter.c         ePWM3/4 初始化、正弦表生成及查表中断
    ├─ APP/microinverter_stateM.c  整机五态调度、软启动模式选择和正常停机，Err 留空
    ├─ APP/adc.c              SEQ1 配置和快速中断入口
    └─ APP/timer1.c           Timer1 配置和慢速中断入口
@@ -73,7 +94,7 @@ ePWM3/ePWM4 使用相同的 `TBPRD` 和 TBCLK 分频。同步后，ePWM3 从零�
 
 ### 验证状态
 
-板上尚需验证上电封锁、Boost 零给定解封、LLC 倍频启动和降频、两级首脉冲、互补死区、停机及 Trip 行为，并检查 ADC 中断周期约 6.25 μs、Timer1 周期约 5 ms，确认无漏采。
+板上尚需验证上电封锁、Boost 零给定解封、LLC 倍频启动和降频、逆变桥零幅值和调制度斜坡、三级首脉冲、互补死区、停机及 Trip 行为，并检查 ADC 中断周期约 6.25 μs、Timer1 周期约 5 ms、ePWM3 中断周期约 20 μs，测量中断执行时间并确认无漏采。
 
 ## 句柄结构
 

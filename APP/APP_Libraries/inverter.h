@@ -58,6 +58,7 @@ typedef struct
     volatile Uint16 Running;                                    // 1：允许 ISR 查表更新；0：停止更新
     volatile Uint16 AutoStart;                                  // 1：等待自动启动；停机后清零，不自行恢复
     volatile Uint16 Initialized;                                // 1：已完成初始化；0：未初始化
+    volatile float AmplitudeScale;                              // Timer1 给定的正弦幅值比例，0～1
 } InverterRunState;
 
 // 一个逆变桥使用一份句柄，配置、前台和 ISR 共享此对象。
@@ -86,11 +87,14 @@ InverterController *GetInverterHandle(void);
  */
 void Inverter_Init(InverterController *p);
 
+// 从零幅值启动逆变桥，返回 0 表示载波同步未就绪。
+Uint16 Inverter_Start(InverterController *p);
+
 /**
  * @brief                    封锁 ePWM3/4 输出并取消自动启动。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     不停止时基或中断。
+ * @note                     保留时基，关闭查表中断并预置零幅值。
  */
 void Inverter_Disable(InverterController *p);
 
