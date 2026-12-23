@@ -17,6 +17,21 @@
 // 三级共用一份整机状态。Config 保存软启动模式和时间参数，State 记录运行进度。
 static MicroinverterStateMController microinverter_stateM;
 
+// 内部函数声明
+static void StateMEnterWait(MicroinverterStateMController *p);
+static void StateMDisableAll(MicroinverterStateMController *p);
+
+static void StateMInit(MicroinverterStateMController *p);
+static void StateMWait(MicroinverterStateMController *p);
+static void StateMRise(MicroinverterStateMController *p);
+static void StateMRun(MicroinverterStateMController *p);
+static void StateMErr(MicroinverterStateMController *p);
+
+static void StateMRiseOpenLoop(MicroinverterStateMController *p);
+static void StateMRiseClosedLoop(MicroinverterStateMController *p);
+static void StateMRiseDirect(MicroinverterStateMController *p);
+
+// 对外接口
 /**
  * @brief 获取初始化和 Timer1 中断共用的整机状态机句柄。
  * @return 指向静态对象 microinverter_stateM 的指针，可在 CCS 中直接观察该对象。
@@ -26,6 +41,79 @@ MicroinverterStateMController *GetMicroinverterStateMHandle(void)
     return &microinverter_stateM;
 }
 
+/**
+ * @brief 初始化三级启动参数，默认开环软启动并等待手动许可。
+ * @param[out] p 整机句柄，计算各级每拍增量，根据 ePWM2 目标周期确定 LLC 斜坡范围并设置为 Init。
+ * @return 无。
+ */
+void Microinverter_StateM_Init(MicroinverterStateMController *p)
+{
+    Uint16 i;
+    Uint16 target = GetEPWM2DriveHandle()->PWM.TBPRD;
+
+    // 此时中断尚未开放，清除上次调试留下的给定和计数。
+    memset(p, 0, sizeof(*p));
+    p->Config.RiseMode = RISE_OPEN_LOOP;           // RISE_CLOSED_LOOP 预留闭环，RISE_DIRECT 跳过斜坡
+    p->Config.WaitTicks = 300U;                     // 连续等待 1.5 s
+    p->Config.RampTicks[RISE_BOOST] = 200U;         // Boost 软启动 1 s
+    p->Config.RampTicks[RISE_LLC] = 100U;           // LLC 软启动 0.5 s
+    p->Config.RampTicks[RISE_INVERTER] = 200U;      // 逆变幅值软启动 1 s
+
+    // LLC 倍频启动对应目标周期的一半，奇数向上取整，避免起始频率超过两倍。
+    p->Config.LLCStartTBPRD = (target >> 1) + (target & 1U);
+    p->Config.LLCDeltaTBPRD = target - p->Config.LLCStartTBPRD;
+
+    // 在开放中断前计算各级拍数的倒数，Timer1 中断内只需乘法即可得到进度。
+    for (i = 0U; i < RISE_STEP_COUNT; i++)
+    {
+        p->Config.RampStep[i] = 1.0f / (float)p->Config.RampTicks[i];
+    }
+
+    p->State.RunEnable = 0U;                       // 手动置 1 后才开始等待计时
+    p->State.StateM = MICRO_STATE_INIT;
+}
+
+/**
+ * @brief 每 5 ms 检查已启动级的 OST 和逆变桥运行标志，跳闸时撤销整机运行许可。
+ * @param[in,out] p 整机句柄，状态处理函数按需更新运行进度和下一状态。
+ * @return 无。
+ */
+#pragma CODE_SECTION(Microinverter_StateM, ".TI.ramfunc")
+void Microinverter_StateM(MicroinverterStateMController *p)
+{
+    // 未启动级的 OST 为正常封锁。已启动级跳闸时由 Rise 或 Run 联动停机，禁止继续解封。
+    // 进入逆变阶段后，桥臂跳闸可能已由 SEQ2 中断中的逆变步进函数处理并清除 Running。
+    if (((GetEPWM1DriveHandle()->State.Running != 0U) && (EPwm1Regs.TZFLG.bit.OST != 0U)) ||
+        ((GetEPWM2DriveHandle()->State.Running != 0U) && (EPwm2Regs.TZFLG.bit.OST != 0U)) ||
+        ((p->State.RiseStep == RISE_INVERTER) &&
+         ((GetInverterHandle()->State.Running == 0U) ||
+          (EPwm3Regs.TZFLG.bit.OST != 0U) || (EPwm4Regs.TZFLG.bit.OST != 0U))))
+    {
+        p->State.RunEnable = 0U;
+    }
+
+    // 每拍只执行一个状态。状态处理函数即使修改了 StateM，新状态也要等下一拍才执行。
+    switch (p->State.StateM)
+    {
+        case MICRO_STATE_INIT:
+            StateMInit(p);
+            break;
+        case MICRO_STATE_WAIT:
+            StateMWait(p);
+            break;
+        case MICRO_STATE_RISE:
+            StateMRise(p);
+            break;
+        case MICRO_STATE_RUN:
+            StateMRun(p);
+            break;
+        case MICRO_STATE_ERR:
+            StateMErr(p);
+            break;
+    }
+}
+
+// 内部函数实现
 /**
  * @brief 上电或正常停机后进入 Wait，保留运行许可。
  * @param[in,out] p 整机句柄，清零等待和软启动计数，将起始级设为 Boost。
@@ -61,38 +149,6 @@ static void StateMDisableAll(MicroinverterStateMController *p)
     {
         p->State.Ref[i] = 0.0f;
     }
-}
-
-/**
- * @brief 初始化三级启动参数，默认开环软启动并等待手动许可。
- * @param[out] p 整机句柄，计算各级每拍增量，根据 ePWM2 目标周期确定 LLC 斜坡范围并设置为 Init。
- * @return 无。
- */
-void Microinverter_StateM_Init(MicroinverterStateMController *p)
-{
-    Uint16 i;
-    Uint16 target = GetEPWM2DriveHandle()->PWM.TBPRD;
-
-    // 此时中断尚未开放，清除上次调试留下的给定和计数。
-    memset(p, 0, sizeof(*p));
-    p->Config.RiseMode = RISE_OPEN_LOOP;           // RISE_CLOSED_LOOP 预留闭环，RISE_DIRECT 跳过斜坡
-    p->Config.WaitTicks = 300U;                     // 连续等待 1.5 s
-    p->Config.RampTicks[RISE_BOOST] = 200U;         // Boost 软启动 1 s
-    p->Config.RampTicks[RISE_LLC] = 100U;           // LLC 软启动 0.5 s
-    p->Config.RampTicks[RISE_INVERTER] = 200U;      // 逆变幅值软启动 1 s
-
-    // LLC 倍频启动对应目标周期的一半，奇数向上取整，避免起始频率超过两倍。
-    p->Config.LLCStartTBPRD = (target >> 1) + (target & 1U);
-    p->Config.LLCDeltaTBPRD = target - p->Config.LLCStartTBPRD;
-
-    // 在开放中断前计算各级拍数的倒数，Timer1 中断内只需乘法即可得到进度。
-    for (i = 0U; i < RISE_STEP_COUNT; i++)
-    {
-        p->Config.RampStep[i] = 1.0f / (float)p->Config.RampTicks[i];
-    }
-
-    p->State.RunEnable = 0U;                       // 手动置 1 后才开始等待计时
-    p->State.StateM = MICRO_STATE_INIT;
 }
 
 /**
@@ -325,44 +381,4 @@ static void StateMRun(MicroinverterStateMController *p)
 static void StateMErr(MicroinverterStateMController *p)
 {
     (void)p;
-}
-
-/**
- * @brief 每 5 ms 检查已启动级的 OST 和逆变桥运行标志，跳闸时撤销整机运行许可。
- * @param[in,out] p 整机句柄，状态处理函数按需更新运行进度和下一状态。
- * @return 无。
- */
-#pragma CODE_SECTION(Microinverter_StateM, ".TI.ramfunc")
-void Microinverter_StateM(MicroinverterStateMController *p)
-{
-    // 未启动级的 OST 为正常封锁。已启动级跳闸时由 Rise 或 Run 联动停机，禁止继续解封。
-    // 进入逆变阶段后，桥臂跳闸可能已由 ePWM3 中断处理并清除 Running。
-    if (((GetEPWM1DriveHandle()->State.Running != 0U) && (EPwm1Regs.TZFLG.bit.OST != 0U)) ||
-        ((GetEPWM2DriveHandle()->State.Running != 0U) && (EPwm2Regs.TZFLG.bit.OST != 0U)) ||
-        ((p->State.RiseStep == RISE_INVERTER) &&
-         ((GetInverterHandle()->State.Running == 0U) ||
-          (EPwm3Regs.TZFLG.bit.OST != 0U) || (EPwm4Regs.TZFLG.bit.OST != 0U))))
-    {
-        p->State.RunEnable = 0U;
-    }
-
-    // 每拍只执行一个状态。状态处理函数即使修改了 StateM，新状态也要等下一拍才执行。
-    switch (p->State.StateM)
-    {
-        case MICRO_STATE_INIT:
-            StateMInit(p);
-            break;
-        case MICRO_STATE_WAIT:
-            StateMWait(p);
-            break;
-        case MICRO_STATE_RISE:
-            StateMRise(p);
-            break;
-        case MICRO_STATE_RUN:
-            StateMRun(p);
-            break;
-        case MICRO_STATE_ERR:
-            StateMErr(p);
-            break;
-    }
 }

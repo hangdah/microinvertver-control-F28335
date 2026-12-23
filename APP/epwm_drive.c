@@ -10,7 +10,7 @@
 static EPWMDriveController epwm1_drive_controller =
 {
     EPWM_DRIVE_1,
-    {150000000.0f, 160000.0f, 0.24f, 0.2f},                      // CPU Hz、PWM Hz、占空比、死区 us
+    {150000000.0f, 150000.0f, 0.24f, 0.2f},                      // CPU Hz、PWM Hz、占空比、死区 us
     {0},
     {0.0f, 0U, 0U, 0U}
 };
@@ -256,9 +256,9 @@ static void EPWMDrive_ApplyDuty(EPWMDriveController *p, float duty)
         regs->CMPB = compare;
         if ((p->Module == EPWM_DRIVE_1) && ((compare == 0U) || (p->PWM.Compare == 0U)))
         {
-            // 在计数峰值装载强制状态。零给定时强制死区输入 A 为低，互补 B 可为高。
-            // 退出零给定时先提交非零比较值，再释放强制，等待下数比较事件置位 A。
-            regs->AQSFRC.bit.RLDCSF = 1U;
+            // 统一在计数零点（ZRO）装载强制状态，与 CMPA/CMPB 的 CC_CTR_ZERO 装载点对齐。
+            // 零给定时强制死区输入 A 为低（互补 B 可为高）；退出零给定时与非零比较值同拍释放强制。
+            regs->AQSFRC.bit.RLDCSF = 0U;
             regs->AQCSFRC.bit.CSFA = (compare == 0U) ? 1U : 0U;
         }
         p->PWM.Compare = compare;

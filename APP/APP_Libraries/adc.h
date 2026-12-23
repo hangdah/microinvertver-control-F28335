@@ -14,7 +14,8 @@
 #define ADC_MODCLK 3
 
 void ADC_Init(void);
-interrupt void ADC_IRQn(void);
+interrupt void ADC_SEQ1_IRQn(void);
+interrupt void ADC_SEQ2_IRQn(void);
 Uint16 Read_ADC_CH0_Value(void);
 interrupt void  adc_isr(void);
 

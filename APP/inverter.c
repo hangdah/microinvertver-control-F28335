@@ -1,6 +1,6 @@
 /*
  * inverter.c
- * ePWM3/ePWM4 开环逆变器：配置换算、正弦表、启动管理及中断更新。
+ * ePWM3/ePWM4 开环逆变器：配置换算、正弦表、启动管理及 50 kHz 查表步进（由 ADC SEQ2 中断调度）。
  */
 
 #include "inverter.h"
@@ -42,8 +42,9 @@ static void Inverter_EPWM4_Init(InverterController *p);
 static void Inverter_GenerateSineTable(InverterController *p);
 static void Inverter_UpdatePWM(InverterController *p, float modulationValue);
 
-// 中断及关键调用放入 RAM 运行，Flash 构建由系统入口完成函数搬运。
-#pragma CODE_SECTION(Inverter_EPWM3_ISR, ".TI.ramfunc")
+// 关键调用放入 RAM 运行，Flash 构建由系统入口完成函数搬运。
+#pragma CODE_SECTION(GetInverterHandle, ".TI.ramfunc")
+#pragma CODE_SECTION(Inverter_Step, ".TI.ramfunc")
 #pragma CODE_SECTION(Inverter_Disable, ".TI.ramfunc")
 #pragma CODE_SECTION(Inverter_UpdatePWM, ".TI.ramfunc")
 
@@ -58,11 +59,11 @@ InverterController *GetInverterHandle(void)
 }
 
 /**
- * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，保持查表中断关闭。
+ * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，不启用 ePWM 中断。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
  * @note                     调用前须关闭中断并冻结时基；使用当前 Config，不恢复默认值。
- * @note                     传入的句柄须在初始化及中断运行期间始终有效。
+ * @note                     传入的句柄须在初始化及运行期间始终有效。
  * @note                     初始化后仍封锁输出，禁止自动启动。
  */
 void Inverter_Init(InverterController *p)
@@ -127,10 +128,10 @@ static void Inverter_PWMValues_Init(InverterController *p)
 }
 
 /**
- * @brief                    配置逆变主模块 ePWM3，注册零点查表中断，启动逆变桥时再开启事件。
+ * @brief                    配置逆变主模块 ePWM3 的时基、死区、动作限定与 Trip-Zone，不使能 ePWM 中断。
  * @param[in] p              逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     保留载波时基及同步配置，不开启 ADC 触发。
+ * @note                     保留载波时基及同步配置；SOCB 触发由 EPWM3_ADCTrigger_Init() 在 ADC 就绪后使能。
  */
 static void Inverter_EPWM3_Init(InverterController *p)
 {
@@ -178,15 +179,10 @@ static void Inverter_EPWM3_Init(InverterController *p)
     EPwm3Regs.TZEINT.all = 0;
     EPwm3Regs.TZFRC.bit.OST = 1;                               // 切换 GPIO 复用前锁存关断。
 
-    EPwm3Regs.ETSEL.bit.SOCAEN = 0;                             // 只有 ePWM1 触发 ADC。
+    EPwm3Regs.ETSEL.bit.SOCAEN = 0;                             // ePWM3 不使用 SOCA，SOCB 待 ADC 就绪后再使能。
     EPwm3Regs.ETSEL.bit.SOCBEN = 0;
-    EPwm3Regs.ETSEL.bit.INTEN = 0;
-    EPwm3Regs.ETSEL.bit.INTSEL = ET_CTR_ZERO;
-    EPwm3Regs.ETPS.bit.INTPRD = ET_1ST;
+    EPwm3Regs.ETSEL.bit.INTEN = 0;                              // 不启用 ePWM3 中断，50 kHz 查表由 ADC SEQ2 中断调度。
     EPwm3Regs.ETCLR.bit.INT = 1;
-    PieVectTable.EPWM3_INT = &Inverter_EPWM3_ISR;
-    PieCtrlRegs.PIEIER3.bit.INTx3 = 1;
-    IER |= M_INT3;
     EDIS;
     InitEPwm3Gpio();                                            // 配置 ePWM3A/ePWM3B 对应的 GPIO 复用。
 }
@@ -252,7 +248,7 @@ static void Inverter_EPWM4_Init(InverterController *p)
 }
 
 /**
- * @brief 同步就绪后从零幅值解封 ePWM3/4，开启逐点查表中断。
+ * @brief 同步就绪后从零幅值解封 ePWM3/4，允许 50 kHz 步进函数逐点查表更新。
  * @param[in,out] p 逆变器句柄，复位查表索引和幅值比例，设置运行标志。
  * @return 1 表示已提交启动，0 表示同步未就绪，保持封锁。
  */
@@ -274,13 +270,11 @@ Uint16 Inverter_Start(InverterController *p)
     EPwm3Regs.TZCLR.bit.OST = 1;
     EPwm4Regs.TZCLR.bit.OST = 1;
     EDIS;
-    EPwm3Regs.ETCLR.bit.INT = 1;
-    EPwm3Regs.ETSEL.bit.INTEN = 1;
     return 1U;
 }
 
 /**
- * @brief                    封锁 ePWM3/4 输出并关闭查表中断，复位正弦幅值。
+ * @brief                    封锁 ePWM3/4 输出并停止查表更新，复位正弦幅值。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
  * @note                     保留时基，使零幅值比较值在下次启动前生效。
@@ -292,7 +286,6 @@ void Inverter_Disable(InverterController *p)
     EPwm3Regs.TZFRC.bit.OST = 1;
     EPwm4Regs.TZFRC.bit.OST = 1;
     EDIS;
-    EPwm3Regs.ETSEL.bit.INTEN = 0;
     // 取消本次自动启动，前台不会在主动停机后自行恢复输出。
     p->State.Running = 0U;
     p->State.AutoStart = 0U;
@@ -340,14 +333,13 @@ void Inverter_BackgroundTask(InverterController *p)
 }
 
 /**
- * @brief                    每次 ePWM3 计数到零时查表，按当前幅值比例更新两桥臂的 PWM。
+ * @brief                    逆变器 50 kHz 周期步进：检测逆变桥 OST，运行时逐点查表更新两桥臂 PWM。
+ * @param[in,out] p          逆变器句柄，读取幅值比例与正弦表，推进查表索引并更新 ePWM3/4 比较值。
  * @return                   无。
- * @note                     默认 50 kHz，每 20 us 执行一次；主循环不应直接调用。
+ * @note                     由同频 50 kHz 的 ADC_SEQ2_IRQn() 每 20 us 调用一次。
  */
-interrupt void Inverter_EPWM3_ISR(void)
+void Inverter_Step(InverterController *p)
 {
-    InverterController *p = inverter_handle;                    // 中断使用初始化时绑定的句柄，不复制参数或正弦表。
-
     if (p->State.Initialized != 0U)
     {
         // 等待阶段只累计计数，不推进表索引，计数达到目标后停止递增。
@@ -377,8 +369,6 @@ interrupt void Inverter_EPWM3_ISR(void)
             }
         }
     }
-    EPwm3Regs.ETCLR.bit.INT = 1;                                // 清事件标志并应答 PIE 分组，允许后续中断继续进入。
-    PieCtrlRegs.PIEACK.all = PIEACK_GROUP3;
 }
 
 /**

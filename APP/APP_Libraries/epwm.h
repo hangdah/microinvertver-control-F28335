@@ -16,14 +16,13 @@ void EPWM1_ADCTrigger_Init(void);
 void EPWM2_Init(Uint16 tbprd);
 // Initialize EPWM3 and EPWM4 with the same tbprd while their time bases are frozen.
 void EPWM3_Init(Uint16 tbprd);
+void EPWM3_ADCTrigger_Init(void);
 void EPWM4_Init(Uint16 tbprd);
 void EPWM5_Init(Uint16 tbprd);
 void EPWM6_Init(Uint16 tbprd);
 void EPWM_SoftwareSync(void);                              // 启动时由 ePWM1 发出一次软件同步脉冲
 void EPWM_TimeBase_Freeze(void);                           // 冻结所有ePWM时基计数器
 void EPWM_TimeBase_Start(void);                            // 解除冻结并启动所有ePWM时基计数器
-
-interrupt void epwm1_isr(void);
 
 void EPwm1A_SetCompare(Uint16 val);
 void EPwm1B_SetCompare(Uint16 val);

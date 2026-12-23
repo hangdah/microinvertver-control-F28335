@@ -54,8 +54,8 @@ typedef struct
 typedef struct
 {
     volatile Uint16 Index;                                      // 下一次更新读取的正弦表位置
-    volatile Uint16 StartupTicks;                               // 等待阶段累计的 ePWM3 中断次数
-    volatile Uint16 Running;                                    // 1：允许 ISR 查表更新；0：停止更新
+    volatile Uint16 StartupTicks;                               // 等待阶段累计的 50 kHz 步进次数
+    volatile Uint16 Running;                                    // 1：允许查表更新；0：停止更新
     volatile Uint16 AutoStart;                                  // 1：等待自动启动；停机后清零，不自行恢复
     volatile Uint16 Initialized;                                // 1：已完成初始化；0：未初始化
     volatile float AmplitudeScale;                              // Timer1 给定的正弦幅值比例，0～1
@@ -78,11 +78,11 @@ typedef struct
 InverterController *GetInverterHandle(void);
 
 /**
- * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，禁用更新中断。
+ * @brief                    根据 Config 初始化逆变器 PWM 和正弦表，不启用 ePWM 中断。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
  * @note                     调用前须关闭中断并冻结时基；使用当前 Config，不恢复默认值。
- * @note                     传入的句柄须在初始化及中断运行期间始终有效。
+ * @note                     传入的句柄须在初始化及运行期间始终有效。
  * @note                     初始化后仍封锁输出，禁止自动启动。
  */
 void Inverter_Init(InverterController *p);
@@ -94,7 +94,7 @@ Uint16 Inverter_Start(InverterController *p);
  * @brief                    封锁 ePWM3/4 输出并取消自动启动。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
- * @note                     保留时基，关闭查表中断并预置零幅值。
+ * @note                     保留时基，停止查表更新并预置零幅值。
  */
 void Inverter_Disable(InverterController *p);
 
@@ -107,10 +107,11 @@ void Inverter_Disable(InverterController *p);
 void Inverter_BackgroundTask(InverterController *p);
 
 /**
- * @brief                    处理 ePWM3 零点中断：等待时计数，运行时逐点更新 PWM。
+ * @brief                    逆变器 50 kHz 周期步进：检测逆变桥 OST，运行时逐点查表更新两桥臂 PWM。
+ * @param[in,out] p          逆变器句柄，读取幅值比例与正弦表，推进查表索引并更新 ePWM3/4 比较值。
  * @return                   无。
- * @note                     默认 50 kHz，每 20 us 执行一次；主循环不应直接调用。
+ * @note                     由同频 50 kHz 的 ADC_SEQ2_IRQn() 调用，不再使用 ePWM3 中断。
  */
-interrupt void Inverter_EPWM3_ISR(void);
+void Inverter_Step(InverterController *p);
 
 #endif /* APP_APP_LIBRARIES_INVERTER_H_ */

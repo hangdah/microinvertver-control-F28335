@@ -36,15 +36,16 @@ void PowerApp_Init(void)
 {
     MCU_Init();                                                 // 准备系统时钟和 RAM 运行函数。
     EPWM_TimeBase_Freeze();                                     // 冻结时基，避免配置过程中发波。
-    Interrupt_Init();                                           // 重置中断，随后绑定 ePWM3、ADC 和 Timer1 入口。
+    Interrupt_Init();                                           // 重置中断，随后绑定 ADC 和 Timer1 入口。
 
     EPWMDrive_Init(GetEPWM1DriveHandle());                      // 初始化 Boost，保持输出封锁。
     EPWMDrive_Init(GetEPWM2DriveHandle());                      // 初始化 LLC，保持输出封锁。
     Inverter_Init(GetInverterHandle());                         // 保留正弦表，禁止逆变器自动启动。
     Microinverter_StateM_Init(GetMicroinverterStateMHandle());  // 初始化整机状态机，不解除输出封锁。
 
-    ADC_Init();                                                 // 先准备 SEQ1 和中断入口，再配置触发源。
-    EPWM1_ADCTrigger_Init();                                    // 时基仍冻结，此时不会开始转换。
+    ADC_Init();                                                 // 先准备 SEQ1/SEQ2 和中断入口，再配置触发源。
+    EPWM1_ADCTrigger_Init();                                    // 配置 ePWM1 零点 SOCA 触发 SEQ1，时基仍冻结。
+    EPWM3_ADCTrigger_Init();                                    // 配置 ePWM3 峰值 SOCB 触发 SEQ2，时基仍冻结。
     Timer1_Init(POWER_APP_CPU_FREQ_MHZ, POWER_APP_TIMER1_PERIOD_US);
 }
 
@@ -66,15 +67,16 @@ void PowerApp_Start(void)
         return;
     }
 
-    EPWM_TimeBase_Start();                                      // 允许 ePWM1 在零点触发采样，保持四路 OST。
-
-    // 清除旧同步事件锁存，再由 ePWM1 发出一次同步脉冲。
+    // 关中断状态下先清除旧同步事件锁存，再紧挨着启动全局时基并发出一次性软件同步，
+    // 将 ePWM1/2 与 ePWM3/4 之间的初始相位偏移 Δφ1 压缩到最小且固定。
+    DINT;
     EALLOW;
     EPwm2Regs.TBSTS.bit.SYNCI = 1;
     EPwm3Regs.TBSTS.bit.SYNCI = 1;
     EPwm4Regs.TBSTS.bit.SYNCI = 1;
+    SysCtrlRegs.PCLKCR0.bit.TBCLKSYNC = 1;                      // 启动全部 ePWM 时基，保持四路 OST。
+    EPwm1Regs.TBCTL.bit.SWFSYNC = 1;                            // 一次性同步 ePWM3/4 载波相位，不启动逆变器。
     EDIS;
-    EPWM_SoftwareSync();                                        // 仅同步载波，不启动逆变器。
     Timer1_Start();                                             // 清除定时器旧标志，重新装载并开始计时。
 
     EINT;                                                       // 开放已配置的中断。
@@ -97,8 +99,8 @@ void PowerApp_BackgroundTask(void)
  */
 static void MCU_Init(void)
 {
-    DINT;                                                       // 禁止 CPU 中断，等待外设和中断入口准备完成。
-    InitSysCtrl();
+    DINT;           // 禁止 CPU 中断，等待外设和中断入口准备完成。
+    InitSysCtrl();  // 配置系统时钟，并开启epwm外设时钟
 
 #if POWER_APP_FLASH_ENABLE
     // Flash 构建先复制 RAM 运行函数，再由 InitFlash 配置 Flash 等待周期。
@@ -112,7 +114,7 @@ static void MCU_Init(void)
 /**
  * @brief                    初始化 PIE 和 CPU 中断基础设施。
  * @return                   无。
- * @note                     各模块随后注册 ADC、Timer1 和 ePWM3 中断。
+ * @note                     各模块随后注册 ADC（SEQ1/SEQ2）和 Timer1 中断，不启用 ePWM 中断。
  */
 static void Interrupt_Init(void)
 {

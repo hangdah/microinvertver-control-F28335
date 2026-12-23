@@ -85,8 +85,8 @@ void EPWM1_Init(Uint16 tbprd){
     //setup shadow register load on zero
     EPwm1Regs.CMPCTL.bit.SHDWAMODE = CC_SHADOW;     //影子装载模式
     EPwm1Regs.CMPCTL.bit.SHDWBMODE = CC_SHADOW;     //影子装载
-    EPwm1Regs.CMPCTL.bit.LOADAMODE = CC_CTR_ZERO_PRD;   //CTR = 0与CTR = PRD时装载
-    EPwm1Regs.CMPCTL.bit.LOADBMODE = CC_CTR_ZERO_PRD;   //CTR = 0与CTR = PRD时装载
+    EPwm1Regs.CMPCTL.bit.LOADAMODE = CC_CTR_ZERO;   // 统一在 CTR = 0 装载影子寄存器
+    EPwm1Regs.CMPCTL.bit.LOADBMODE = CC_CTR_ZERO;   // 统一在 CTR = 0 装载影子寄存器
 
     //初始化动作模块，AQ
     //set actions
@@ -97,6 +97,8 @@ void EPWM1_Init(Uint16 tbprd){
     EPwm1Regs.AQCTLB.bit.ZRO = AQ_NO_ACTION;
     EPwm1Regs.AQCTLB.bit.CBU = AQ_CLEAR;
     EPwm1Regs.AQCTLB.bit.CBD = AQ_SET;
+    EPwm1Regs.AQSFRC.bit.RLDCSF = 0;                // AQ 软件强制在 CTR = 0 装载，与 CMPA/CMPB 装载点一致
+    EPwm1Regs.AQCSFRC.all = 0;                      // 清除历史软件强制状态
 
     //初始化死区模块，DB
     EPwm1Regs.DBCTL.bit.OUT_MODE = DB_FULL_ENABLE;      //对epwmA还是epwmB有效
@@ -116,14 +118,31 @@ void EPWM1_Init(Uint16 tbprd){
     InitEPwm1Gpio();
 }
 
-// 时基冻结且 ADC 就绪后调用，每次计数到零只触发一次 SEQ1 转换。
+/**
+ * @brief 配置 ePWM1 零点每 3 周期触发一次 ADC SEQ1（150 kHz / 3 = 50 kHz），须在时基冻结且 ADC 就绪后调用。
+ * @return 无。
+ */
 void EPWM1_ADCTrigger_Init(void)
 {
     EALLOW;
-    EPwm1Regs.ETSEL.bit.SOCASEL = ET_CTR_ZERO;
-    EPwm1Regs.ETPS.bit.SOCAPRD = ET_1ST;
-    EPwm1Regs.ETCLR.bit.SOCA = 1;
-    EPwm1Regs.ETSEL.bit.SOCAEN = 1;
+    EPwm1Regs.ETSEL.bit.SOCASEL = ET_CTR_ZERO;              // 增减计数零点（波谷）触发，采样 Boost 平均电感电流。
+    EPwm1Regs.ETPS.bit.SOCAPRD = ET_3RD;                    // 每 3 次零点事件产生一次 SOCA（150 kHz / 3 = 50 kHz，20 us）。
+    EPwm1Regs.ETCLR.bit.SOCA = 1;                           // 清除旧 SOCA 标志。
+    EPwm1Regs.ETSEL.bit.SOCAEN = 1;                         // 使能 ePWM1 SOCA 触发 ADC SEQ1。
+    EDIS;
+}
+
+/**
+ * @brief 配置 ePWM3 周期峰值事件触发 ADC SEQ2，须在时基冻结且 ADC 就绪后调用。
+ * @return 无。
+ */
+void EPWM3_ADCTrigger_Init(void)
+{
+    EALLOW;
+    EPwm3Regs.ETSEL.bit.SOCBSEL = ET_CTR_PRD;               // 增减计数峰值（中点）触发，避开零点查表中断并减小控制延迟。
+    EPwm3Regs.ETPS.bit.SOCBPRD = ET_1ST;                    // 每次峰值事件均产生一次 SOCB 脉冲（50 kHz）。
+    EPwm3Regs.ETCLR.bit.SOCB = 1;                           // 清除旧 SOCB 标志。
+    EPwm3Regs.ETSEL.bit.SOCBEN = 1;                         // 使能 ePWM3 SOCB 触发 ADC SEQ2。
     EDIS;
 }
 
@@ -409,23 +428,6 @@ void EPWM6_Init(Uint16 tbprd)
     EPwm6Regs.TZFRC.bit.OST = 1;
 
     EDIS;
-}
-
-interrupt void epwm1_isr(void){
-    // 1. 采样ADC数据（一般是ADC中断先采样并暂存在变量中）
-//    float vin = ADC_Read_Vin();     // 比如你映射 ADCRESULT0
-//    float vout = ADC_Read_Vout();   // 比如你映射 ADCRESULT1
-
-    // 2. PI控制器更新占空比
-//    float error = Vout_Ref - vout;
-//    duty = PI_Controller(error);
-
-    // 3. 更新PWM占空比（修改CMPA）
-//    EPwm1Regs.CMPA.half.CMPA = (Uint16)(duty * tbprd); // duty 是 0~1 的比例
-
-    // 4. 清除中断标志
-    EPwm1Regs.ETCLR.bit.INT = 1;                //清除EPWM1模块的中断标志，这是中断处理的必要步骤，否则中断会一直被触发。
-    PieCtrlRegs.PIEACK.all = PIEACK_GROUP3;     //向中断控制器（PIE）确认中断已经处理完毕，允许接收来自同一中断组（Group 3）的后续中断。
 }
 
 void EPWM_TimeBase_Freeze(void)

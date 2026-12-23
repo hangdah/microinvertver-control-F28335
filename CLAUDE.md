@@ -10,13 +10,14 @@ TI C2000 (TMS320F28335) **Boost + LLC + Inverter 整机闭环控制工程**（`d
 
 **当前主流程为初始化与中断框架。** `main.c -> PowerApp_Init() -> PowerApp_Start()` 初始化四路 ePWM 并启动时基。A/B 输出均由 OST 封锁，前台任务留空。仅启用以下两个中断，均未接入控制算法。
 
-- `ADC_IRQn()` 由 ePWM1 零点 SOCA 触发 SEQ1 转换完成后进入（PIE 1.6，约 160 kHz）。依次同步采 A0/B0、A1/B1，结果 0 至 3 不绑定物理量。关闭 SOCB 和 SEQ2 中断。
-- `PowerApp_Timer1_IRQn()` 由 CPU Timer1 每 5 ms 触发（INT13），当前仅清除中断标志。
-- 默认配置为 ePWM1 160 kHz、24%、200 ns 双沿死区，ePWM2 300 kHz、50%、100 ns 双沿死区。
+- `ADC_SEQ1_IRQn()` 由 ePWM1 零点每 3 周期 SOCA（`SOCAPRD = ET_3RD`）触发 SEQ1 转换完成后进入（PIE 1.1，50 kHz），依次同步采 Pair 0（A0=`V_in`/B0=`I_in`）和 Pair 1（A1=`V_75`/B1=`I_L`），结果位于 `ADCRESULT0`～`3`。
+- `ADC_SEQ2_IRQn()` 由 ePWM3 峰值 SOCB 触发 SEQ2 转换完成后进入（PIE 1.2，50 kHz），依次同步采 Pair 2（A2=`V_400`/B2=`V_out`）和 Pair 3（A3=`I_L_inv`/B3=`I_L_out`），结果位于 `ADCRESULT8`～`11`。
+- `PowerApp_Timer1_IRQn()` 由 CPU Timer1 每 5 ms 触发（INT13），调度整机状态机。
+- 默认配置为 ePWM1 150 kHz、24%、200 ns 双沿死区，ePWM2 300 kHz、50%、100 ns 双沿死区。
 - ePWM1/2 默认配置在 `APP/epwm_drive.c` 的两个静态 `EPWMDriveController` 初值中，获取接口为 `GetEPWM1DriveHandle()` / `GetEPWM2DriveHandle()`；初始占空比使用 `Config.Duty`，在线给定使用 `State.Duty`，也保留两路 `SetDuty()` 包装接口。
 - 逆变移植依据为 `inverter.md`，实现为 `APP/inverter.c` / `inverter.h`。ePWM3/4 为 50 kHz，正弦 50 Hz、1000 点、M=0.78，死区均为 0.3 μs。
 - 逆变器统一使用 `InverterController`，通过 `GetInverterHandle()` 获取当前对象。`Config` 为待应用配置，`PWM` 为计算结果及生效参数，`State` 为共享状态，`SineTable` 为查表数据。默认值集中在 `inverter.c` 的静态对象初值中；应用层说明使用中文注释。
-- 保留 `Inverter_EPWM3_ISR()` 和 `Inverter_BackgroundTask()`，当前不挂载 ePWM3 中断，不启用自动启动。
+- 逆变 50 kHz 正弦查表步进通过 `Inverter_Step()` 在 `ADC_SEQ2_IRQn()` 中执行；已移除 `epwm1_isr()` 和 `Inverter_EPWM3_ISR()`，不启用任何 ePWM 中断，不启用自动启动。
 - 普通单极性模式用 ePWM4 的 `AQCSFRC.CSFA` 明确建立固定桥臂电平，零点影子装载；不能将 TBPRD+1 比较值等同于主动置高。倍频模式清除 AQ 强制。
 - `Inverter_Init(p)`、`Inverter_Disable(p)` 和 `Inverter_BackgroundTask(p)` 均显式传入句柄；ISR 使用初始化时绑定的同一对象。初始化直接使用给定配置并保持逆变关断，调用方负责保证参数有效。此逻辑不代表外部 TZ1 引脚已验证或完整三级保护已完成。
 - `boost_app.c/.h` 已更名为 `power_app.c/.h`。原模板算法保留，其句柄更名为 `EPWM1Controller` / `GetEPWM1Handle()`，定义在 `function.c`；当前主流程不使用该句柄。
@@ -174,7 +175,7 @@ main.c
 power_app.c
  ├── power_app.h → 系统与三级功率级调度接口
  ├── epwm_drive.h → ePWM1/2 独立句柄的初始化、使能和前台调参
- ├── inverter.h → 逆变初始化，禁用自动启动和 ePWM3 中断
+ ├── inverter.h → 逆变初始化与 50 kHz 步进接口，禁用自动启动和 ePWM 中断
  └── epwm.h     → 共用时基冻结与启动
 
 epwm_drive.c → ePWM1/2 共用驱动，调用 EPWM1_Init() / EPWM2_Init()

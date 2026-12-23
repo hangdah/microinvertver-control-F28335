@@ -3,15 +3,15 @@
 ## 项目目标与当前阶段
 
 - 默认使用中文交流。目标是将本工程改造为 TMS320F28335 的 **Boost + LLC + Inverter 整机闭环控制工程**，目标和待确认信息见 `README.md`。
-- 当前主流程为初始化和中断框架。四路 ePWM 时基运行，OST 封锁全部功率输出，关闭 ePWM3 中断和逆变器自动启动，前台任务留空。
-- 仅挂载 `ADC_IRQn()`（ePWM1 零点 SOCA 触发 SEQ1，约 160 kHz）和 `PowerApp_Timer1_IRQn()`（5 ms）。两者仅维护中断，不调用原控制算法、状态机或软件保护。整机联调和完整三级保护尚未完成，不能把代码构建描述为硬件验证。
+- 当前主流程为初始化和中断框架。四路 ePWM 时基运行，OST 封锁全部功率输出，不启用任何 ePWM 中断（PIE Group 3 未使用），关闭逆变器自动启动，前台任务留空。
+- 当前挂载 `ADC_SEQ1_IRQn()`（ePWM1 零点每 3 周期 SOCA 触发 SEQ1，50 kHz）、`ADC_SEQ2_IRQn()`（ePWM3 峰值 SOCB 触发 SEQ2，50 kHz）和 `PowerApp_Timer1_IRQn()`（5 ms）。三者均未接入闭环控制算法或完整软件保护。整机联调和完整三级保护尚未完成，不能把代码构建描述为硬件验证。
 - 当前 `.project` 名称为 `dah_microinverter_version1`。`dah_boost_template` 是原模板名称，旧构建产物和配置中可能仍有残留。
 
 ## 整机闭环改造规则
 
 - 修改代码前先阅读现有入口、初始化、控制、PWM、ADC 和中断调用链；优先最小范围修改，保留现有命名和模块结构。
 - 硬件拓扑、ePWM/GPIO 分配、驱动有效电平、频率、死区、调制方式及启停顺序未确认时，应先说明缺失信息，不自行作影响硬件的假设。待确认项集中维护在 `README.md`。
-- ADC 依次同步采 A0/B0、A1/B1，物理量尚未分配，不沿用旧 Boost 标定。
+- ADC 采用双排序器同步采样：SEQ1 采 Pair 0（A0=`V_in`/B0=`I_in`）、Pair 1（A1=`V_75`/B1=`I_L`），SEQ2 采 Pair 2（A2=`V_400`/B2=`V_out`）、Pair 3（A3=`I_L_inv`/B3=`I_L_out`）；传感器标定系数待实测填入，不沿用旧 Boost 标定。
 - 接入闭环前先确认各级控制分工、反馈信号、采样时序和控制周期。原有 PI/SMC/MPPT 按需评估复用，未经明确要求不批量删除或重构。
 - `power_app.c/.h` 仅负责系统与三级功率级调度；`epwm_drive.c/.h` 以两个独立的 `EPWMDriveController` 管理 ePWM1/2，`inverter.c/.h` 以 `InverterController` 管理 ePWM3/4。逆变移植依据为 `inverter.md`，参考 ePWM1/ePWM2 必须映射到本工程 ePWM3/ePWM4。句柄生效模式、正弦表格式、初始比较值和 ePWM4 相位须保持一致；未经明确要求不启用其他 ADC 触发源。
 - 逆变参数位于句柄的 `Config` 中，初始化换算到 `PWM`，前台和 ISR 通过同一对象的 `State` 协作。修改配置后须先冻结时基、关闭中断，再重新初始化；不通过宏或分散变量绕开句柄。
@@ -39,6 +39,14 @@ Known build caveat: project metadata references the absent `28335_RAM_lnk.cmd`, 
 ## Coding Style & Naming Conventions
 
 Follow the existing embedded-C style: four-space indentation, braces on the next line for functions, and one hardware responsibility per module. Preserve established names and TI types such as `Uint16`. Public peripheral APIs use module-oriented names (`ADC_Init`, `EPWM1_Init`); internal state should remain `static` where possible. Match each new `APP/foo.c` with `APP/APP_Libraries/foo.h` and an uppercase include guard. Keep register writes localized and pair protected-register access with `EALLOW`/`EDIS`. Avoid broad formatting changes.
+
+### C 模块文件结构
+
+- `.h` 文件存放公共结构体、枚举、公共宏和外部函数声明。
+- `.c` 文件开头在头文件引用之后集中放置模块内部变量和 `static` 函数声明。
+- `.c` 文件后面放具体函数实现，先写对外接口，再写内部函数。
+- 仅供模块内部使用的函数统一加 `static`。
+- 只有需要其他模块调用的函数才在 `.h` 文件中公开。
 
 ### 中文注释
 

@@ -42,7 +42,7 @@ Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定�
 
 观察 `epwm2_drive_controller.State.LLCTBPRD`，这是最近提交的周期，默认从 125 增至 250。驱动的 `PWM.TBPRD` 和 `PWM.FrequencyHz` 保留目标值。ePWM2 在零点置高、峰值清低，死区前占空比为 50%。调频时比较值不参与输出。周期线性增加，频率按倒数关系下降。
 
-观察 `inverter_controller.State.AmplitudeScale`，默认每 5 ms 增加 0.005，1 s 到达 1。正弦表已含调制度 0.78，倍频模式保留 0.5 偏置。ePWM3 每 20 μs 查一次表，1000 点对应 50 Hz。进入 Run 后继续按完整幅值更新。
+观察 `inverter_controller.State.AmplitudeScale`，默认每 5 ms 增加 0.005，1 s 到达 1。正弦表已含调制度 0.78，倍频模式保留 0.5 偏置。`ADC_SEQ2_IRQn()` 每 20 μs 调用一次 `Inverter_Step()` 查表，1000 点对应 50 Hz。进入 Run 后继续按完整幅值更新。
 
 ## 2. 手动停机、起机和重新起机
 
@@ -57,7 +57,7 @@ Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定�
 
 ## 3. 状态没有按预期变化时
 
-逆变桥任一路 OST 触发后，ePWM3 中断检测到时封锁两桥臂并关闭查表中断。任一已启动级跳闸时，状态机在检测到的当拍撤销许可、封锁输出并返回 Wait。每 5 ms 轮询一次，不能代替硬件保护。`PowerApp_Start()` 仍在启动时基前检查四路 OST。运行中若输出意外解封，Timer1 不会再检测并自动重新封锁。
+逆变桥任一路 OST 触发后，`ADC_SEQ2_IRQn()` 中的 `Inverter_Step()` 检测到时封锁两桥臂并停止查表更新。任一已启动级跳闸时，状态机在检测到的当拍撤销许可、封锁输出并返回 Wait。每 5 ms 轮询一次，不能代替硬件保护。`PowerApp_Start()` 仍在启动时基前检查四路 OST。运行中若输出意外解封，Timer1 不会再检测并自动重新封锁。
 
 | 现象 | 优先检查 |
 | --- | --- |
