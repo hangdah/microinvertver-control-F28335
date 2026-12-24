@@ -45,6 +45,7 @@ static void Inverter_UpdatePWM(InverterController *p, float modulationValue);
 // 关键调用放入 RAM 运行，Flash 构建由系统入口完成函数搬运。
 #pragma CODE_SECTION(GetInverterHandle, ".TI.ramfunc")
 #pragma CODE_SECTION(Inverter_Step, ".TI.ramfunc")
+#pragma CODE_SECTION(Inverter_SetModulation, ".TI.ramfunc")
 #pragma CODE_SECTION(Inverter_Disable, ".TI.ramfunc")
 #pragma CODE_SECTION(Inverter_UpdatePWM, ".TI.ramfunc")
 
@@ -368,6 +369,62 @@ void Inverter_Step(InverterController *p)
                 p->State.Index++;
             }
         }
+    }
+}
+
+/**
+ * @brief                    按已生效调制模式将归一化有符号调制度 m（-1～1）限幅并写入 ePWM3/4。
+ * @param[in] p              逆变器句柄，读取已生效的调制模式、周期与限幅参数。
+ * @param[in] modulation     闭环输出的归一化有符号调制度 m，正负号直接对应输出桥臂差模电压极性。
+ * @return                   无。
+ */
+void Inverter_SetModulation(InverterController *p, float modulation)
+{
+    Uint16 compare;
+
+    if (p->PWM.ModulationMode == INVERTER_MODULATION_UNIPOLAR)
+    {
+        // 普通单极性：直接按生效调制度上限限幅，ePWM3 调制，ePWM4 按半周固定电平。
+        if (modulation > p->PWM.ModulationMax)
+        {
+            modulation = p->PWM.ModulationMax;
+        }
+        else if (modulation < -p->PWM.ModulationMax)
+        {
+            modulation = -p->PWM.ModulationMax;
+        }
+
+        if (modulation >= 0.0f)
+        {
+            compare = (Uint16)((float)p->PWM.TBPRD * modulation);
+            EPwm3Regs.CMPA.half.CMPA = compare;
+            EPwm4Regs.CMPA.half.CMPA = p->PWM.TBPRD + 1U;
+            EPwm4Regs.AQCSFRC.bit.CSFA = INVERTER_AQ_FORCE_HIGH;
+        }
+        else
+        {
+            compare = (Uint16)((float)p->PWM.TBPRD * (1.0f + modulation));
+            EPwm3Regs.CMPA.half.CMPA = compare;
+            EPwm4Regs.CMPA.half.CMPA = 0U;
+            EPwm4Regs.AQCSFRC.bit.CSFA = INVERTER_AQ_FORCE_LOW;
+        }
+    }
+    else
+    {
+        // 单极性倍频：将 m ∈ [-1, 1] 映射到占空比 duty = 0.5 + 0.5 * m，配合 180° 反相载波。
+        float duty = 0.5f + 0.5f * modulation;
+        if (duty > p->PWM.DutyMax)
+        {
+            duty = p->PWM.DutyMax;
+        }
+        else if (duty < p->PWM.DutyMin)
+        {
+            duty = p->PWM.DutyMin;
+        }
+
+        compare = (Uint16)((float)p->PWM.TBPRD * duty);
+        EPwm3Regs.CMPA.half.CMPA = compare;
+        EPwm4Regs.CMPA.half.CMPA = compare;
     }
 }
 

@@ -7,6 +7,8 @@
 #include "power_app.h"
 #include "epwm.h"
 #include "inverter.h"
+#include "dcdc_control.h"
+#include "inverter_control.h"
 #include "microinverter_stateM.h"
 #include "adc.h"
 #include "timer1.h"
@@ -27,10 +29,8 @@ static void MCU_Init(void);
 static void Interrupt_Init(void);
 
 /**
- * @brief                    初始化系统、三个功率级、ADC 和 Timer1，并保持输出封锁。
- * @return                   无。
- * @note                     冻结时基后初始化各级；参数和状态由各自的独立句柄管理。
- * @note                     初始 Config 须在调用前设置，本函数不恢复默认参数；结果见各级 State.Initialized。
+ * @brief 初始化系统、三个功率级、DC-DC/逆变闭环控制模块、ADC 和 Timer1，并保持输出封锁。
+ * @return 无。
  */
 void PowerApp_Init(void)
 {
@@ -41,6 +41,8 @@ void PowerApp_Init(void)
     EPWMDrive_Init(GetEPWM1DriveHandle());                      // 初始化 Boost，保持输出封锁。
     EPWMDrive_Init(GetEPWM2DriveHandle());                      // 初始化 LLC，保持输出封锁。
     Inverter_Init(GetInverterHandle());                         // 保留正弦表，禁止逆变器自动启动。
+    DCDCControl_Init(GetDCDCControlHandle());                   // 换算 DC-DC 双环参数，闭环保持关闭。
+    InverterControl_Init(GetInverterControlHandle());           // 换算逆变 QPR/正弦参数，闭环保持关闭。
     Microinverter_StateM_Init(GetMicroinverterStateMHandle());  // 初始化整机状态机，不解除输出封锁。
 
     ADC_Init();                                                 // 先准备 SEQ1/SEQ2 和中断入口，再配置触发源。

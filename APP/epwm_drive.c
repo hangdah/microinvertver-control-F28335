@@ -28,6 +28,14 @@ static void EPWMDrive_PWMValues_Init(EPWMDriveController *p);
 static Uint16 DutyToCompare(float duty, Uint16 tbprd);
 static void EPWMDrive_ApplyDuty(EPWMDriveController *p, float duty);
 
+// 闭环控制在 50 kHz SEQ1 中断中调用 Boost 占空比更新链，放入 RAM 运行。
+#pragma CODE_SECTION(GetEPWM1DriveHandle, ".TI.ramfunc")
+#pragma CODE_SECTION(EPWM1_SetDuty, ".TI.ramfunc")
+#pragma CODE_SECTION(EPWMDrive_SetDuty, ".TI.ramfunc")
+#pragma CODE_SECTION(EPWMDrive_ApplyDuty, ".TI.ramfunc")
+#pragma CODE_SECTION(EPWMDrive_GetRegs, ".TI.ramfunc")
+#pragma CODE_SECTION(DutyToCompare, ".TI.ramfunc")
+
 /**
  * @brief                    获取 Boost 的静态驱动句柄。
  * @return                   Boost 的静态驱动句柄。

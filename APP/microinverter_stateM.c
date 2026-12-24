@@ -10,8 +10,10 @@
  */
 
 #include "microinverter_stateM.h"
+#include "dcdc_control.h"
 #include "epwm_drive.h"
 #include "inverter.h"
+#include "inverter_control.h"
 #include <string.h>
 
 // 三级共用一份整机状态。Config 保存软启动模式和时间参数，State 记录运行进度。
@@ -128,7 +130,7 @@ static void StateMEnterWait(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 封锁四路 ePWM 输出，预置 Boost 零占空比和 LLC 起始周期，保留时基和 ADC 触发。
+ * @brief 关闭 DC-DC 与逆变闭环并封锁四路 ePWM 输出，预置 Boost 零占空比和 LLC 起始周期，保留时基和 ADC 触发。
  * @param[in,out] p 整机句柄，清零 Boost、LLC 和逆变器的软启动给定。
  * @return 无。
  */
@@ -136,6 +138,9 @@ static void StateMDisableAll(MicroinverterStateMController *p)
 {
     Uint16 i;
 
+    // 先关闭闭环，防止 SEQ1/SEQ2 中断在封锁后把占空比或调制度写回。
+    DCDCControl_Disable(GetDCDCControlHandle());
+    InverterControl_Disable(GetInverterControlHandle());
     // Boost 和 LLC 各占一路 ePWM，逆变桥的 ePWM3 和 ePWM4 由同一接口封锁。
     EPWMDrive_Disable(GetEPWM1DriveHandle());
     EPWMDrive_Disable(GetEPWM2DriveHandle());

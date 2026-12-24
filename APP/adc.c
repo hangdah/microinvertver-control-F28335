@@ -7,7 +7,9 @@
 
 #include "adc.h"
 #include "adc_sample.h"
+#include "dcdc_control.h"
 #include "inverter.h"
+#include "inverter_control.h"
 #include "led.h"
 #include "function.h" // 包含模块化后的头文件
 #include "dac.h"
@@ -78,7 +80,7 @@ void ADC_Init(void)
 }
 
 /**
- * @brief SEQ1 中断（ePWM1 零点 SOCA，SOCAPRD = ET_3RD，50 kHz），更新 Pair 0/1 采样数据后复位 SEQ1 并应答中断。
+ * @brief SEQ1 中断（ePWM1 零点 SOCA，SOCAPRD = ET_3RD，50 kHz），更新 Pair 0/1 采样数据，按闭环使能执行 DC-DC 双环并更新 ePWM1 比较值。
  * @return 无。
  */
 #pragma CODE_SECTION(ADC_SEQ1_IRQn, ".TI.ramfunc")
@@ -89,9 +91,11 @@ interrupt void ADC_SEQ1_IRQn(void)
     // 1. 读取 SEQ1 四路结果（V_in、I_in、V_75、I_L），换算引脚电压、滤波并计算实际值。
     ADCSample_ProcessSeq1(p);
 
-    // 2. DC-DC 快速控制环计算（预留）
+    // 2. DC-DC 快速控制环计算：电压外环分频执行，电流内环每拍执行；未使能闭环时直接返回。
+    DCDCControl_Step(GetDCDCControlHandle(), p);
 
-    // 3. 更新 DC-DC PWM 比较值（预留）
+    // 3. 更新 DC-DC PWM 比较值：仅闭环使能时写 ePWM1，开环/直接启动期间由状态机管理占空比。
+    DCDCControl_UpdatePWM(GetDCDCControlHandle());
 
     // 4. 复位 SEQ1，确保下次从 CONV00 和 ADCRESULT0 开始。
     AdcRegs.ADCTRL2.bit.RST_SEQ1 = 1;
@@ -102,19 +106,28 @@ interrupt void ADC_SEQ1_IRQn(void)
 }
 
 /**
- * @brief SEQ2 中断（ePWM3 峰值 SOCB，50 kHz），更新 Pair 2/3 采样数据并推进逆变器查表步进。
+ * @brief SEQ2 中断（ePWM3 峰值 SOCB，50 kHz），更新 Pair 2/3 采样数据，按闭环使能执行逆变双闭环或原开环查表步进。
  * @return 无。
  */
 #pragma CODE_SECTION(ADC_SEQ2_IRQn, ".TI.ramfunc")
 interrupt void ADC_SEQ2_IRQn(void)
 {
     volatile ADCSample *p = GetADCSampleHandle();
+    InverterControlController *invCtrl = GetInverterControlHandle();
 
     // 1. 读取 SEQ2 四路结果（V_400、V_out、I_L_inv、I_L_out），换算引脚电压、滤波并计算实际值。
     ADCSample_ProcessSeq2(p);
 
-    // 2. 逆变侧 50 kHz 开环查表与 OST 检测（不再使用 ePWM3 中断；后续闭环与有源阻尼也在此接入）。
-    Inverter_Step(GetInverterHandle());
+    // 2. 逆变侧 50 kHz 控制：闭环使能时执行 QPR+P 双环并更新 ePWM3/4，未使能时保持原开环查表步进。
+    if (invCtrl->State.Enable != 0U)
+    {
+        InverterControl_Step(invCtrl, p);
+        InverterControl_UpdatePWM(invCtrl);
+    }
+    else
+    {
+        Inverter_Step(GetInverterHandle());
+    }
 
     // 3. 复位 SEQ2，确保下次从 CONV08 和 ADCRESULT8 开始。
     AdcRegs.ADCTRL2.bit.RST_SEQ2 = 1;

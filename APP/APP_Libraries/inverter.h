@@ -114,4 +114,12 @@ void Inverter_BackgroundTask(InverterController *p);
  */
 void Inverter_Step(InverterController *p);
 
+/**
+ * @brief                    按已生效调制模式将归一化有符号调制度 m（-1～1）限幅并写入 ePWM3/4。
+ * @param[in] p              逆变器句柄，读取已生效的调制模式、周期与限幅参数。
+ * @param[in] modulation     闭环输出的归一化有符号调制度 m。
+ * @return                   无。
+ */
+void Inverter_SetModulation(InverterController *p, float modulation);
+
 #endif /* APP_APP_LIBRARIES_INVERTER_H_ */
