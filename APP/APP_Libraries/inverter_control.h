@@ -1,7 +1,7 @@
-/*
- * inverter_control.h
- * 逆变器双闭环控制：50 Hz 离网电压外环（QPR）+ 输出电流前馈 + 逆变电感电流内环（P）
- * + 输出电压前馈 + 母线电压除法前馈，由 ADC SEQ2 中断以 50 kHz 调度。
+/**
+ * @file    inverter_control.h
+ * @brief   逆变器 QPR + P 双闭环及多路前馈控制句柄与接口声明。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_INVERTER_CONTROL_H_

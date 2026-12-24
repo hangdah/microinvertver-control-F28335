@@ -2,7 +2,7 @@
 
 本文档面向负责在用户基础 PLECS 主电路模型上进行控制搭建与联调的 Agent。目标是**不使用 PLECS 自带的 PWM Generator、PI Controller、State Machine、Discrete Filter 等现成控制模块**，全部采用**模块化的 C-Script 模块**，严格按本仓库 TMS320F28335 实际工程架构复现从 **ADC 双排序器错峰采样 → 中断调度 → 状态机 → 环路/查表计算 → ePWM/SPWM 发波与死区/OST 封锁** 的完整数字控制链路。
 
-> **对应 DSP 源码基准**：[power_app.c](APP/power_app.c)、[adc.c](APP/adc.c)、[adc_sample.c](APP/adc_sample.c)、[microinverter_stateM.c](APP/microinverter_stateM.c)、[dcdc_control.c](APP/dcdc_control.c)、[inverter.c](APP/inverter.c)、[epwm_drive.c](APP/epwm_drive.c)、[epwm.c](APP/epwm.c)、[epwm_tb.md](epwm_tb.md)。
+> **对应 DSP 源码基准**：[power_app.c](APP/power_app.c)、[adc.c](APP/adc.c)、[adc_sample.c](APP/adc_sample.c)、[power_state.c](APP/power_state.c)、[dcdc_control.c](APP/dcdc_control.c)、[inverter_drive.c](APP/inverter_drive.c)、[dcdc_drive.c](APP/dcdc_drive.c)、[epwm.c](APP/epwm.c)、[epwm_tb.md](epwm_tb.md)。
 
 ---
 
@@ -75,12 +75,12 @@ flowchart LR
 | :-: | :--- | :--- | :--- | :--- |
 | 1 | `ADC_SEQ1_Sample` | `adc.c` + `adc_sample.c` (SEQ1) | `[20e-6, 0]` | `0, 20, 40... μs`：严格对齐 ePWM1 波谷（平均电感电流点） |
 | 2 | `ADC_SEQ2_Sample` | `adc.c` + `adc_sample.c` (SEQ2) | `[20e-6, 10e-6]` | `10, 30, 50... μs`：严格对齐 ePWM3 峰值，与 SEQ1 错峰 10 μs |
-| 3 | `System_StateM` | `timer1.c` + `microinverter_stateM.c` | `[5e-3, 0]` | `0, 5, 10... ms`：5 ms 节拍整机五态调度 |
+| 3 | `System_StateM` | `timer1.c` + `power_state.c` | `[5e-3, 0]` | `0, 5, 10... ms`：5 ms 节拍整机五态调度 |
 | 4 | `DCDC_Control` | `adc.c` (SEQ1 step2~3) + `dcdc_control.c` | `[20e-6, 2e-6]` | `2, 22, 42... μs`：模拟 ~2 μs ADC+ISR 延迟；写入值在 ePWM1 下个零点（`6.67, 26.67... μs`）生效，零代数环 |
-| 5 | `Inverter_Control` | `adc.c` (SEQ2 step2) + `inverter.c` | `[20e-6, 12e-6]` | `12, 32, 52... μs`：模拟 ~2 μs ADC+ISR 延迟；写入值在 ePWM3 下个零点（`20 μs`）和 ePWM4 下个零点（`30 μs`）生效，精确复现半周期错相装载 |
-| 6 | `ePWM1_Boost_Mod` | `epwm.c` (`EPWM1_Init`) + `epwm_drive.c` | `-2`（变步长事件） | 150 kHz 三角载波，`TBPRD=500`，`DT=0.2 μs`，零点装载影子与零占空比强制 |
-| 7 | `ePWM2_LLC_Mod` | `epwm.c` (`EPWM2_Init`) + `epwm_drive.c` | `-2`（变步长事件） | 600→300 kHz 变频三角载波，`TBPRD=125→250`，`DT=0.1 μs`，零点装载新周期，恒 50% |
-| 8 | `ePWM3_4_Inv_Mod` | `inverter.c` (`Inverter_EPWM3/4_Init`) | `-2`（变步长事件） | 50 kHz 反相 180° 双三角载波，`TBPRD=1500`，`DT=0.3 μs`，两臂各自在自身零点装载 |
+| 5 | `Inverter_Control` | `adc.c` (SEQ2 step2) + `inverter_drive.c` | `[20e-6, 12e-6]` | `12, 32, 52... μs`：模拟 ~2 μs ADC+ISR 延迟；写入值在 ePWM3 下个零点（`20 μs`）和 ePWM4 下个零点（`30 μs`）生效，精确复现半周期错相装载 |
+| 6 | `ePWM1_Boost_Mod` | `epwm.c` (`EPWM1_Init`) + `dcdc_drive.c` | `-2`（变步长事件） | 150 kHz 三角载波，`TBPRD=500`，`DT=0.2 μs`，零点装载影子与零占空比强制 |
+| 7 | `ePWM2_LLC_Mod` | `epwm.c` (`EPWM2_Init`) + `dcdc_drive.c` | `-2`（变步长事件） | 600→300 kHz 变频三角载波，`TBPRD=125→250`，`DT=0.1 μs`，零点装载新周期，恒 50% |
+| 8 | `ePWM3_4_Inv_Mod` | `inverter_drive.c` (`Inverter_EPWM3/4_Init`) | `-2`（变步长事件） | 50 kHz 反相 180° 双三角载波，`TBPRD=1500`，`DT=0.3 μs`，两臂各自在自身零点装载 |
 
 > **关键数学性质**：`5 ms`（状态机周期）恰好是 `ePWM1`（`20/3 μs × 750`）、稳态 `ePWM2`（`10/3 μs × 1500`）和 `ePWM3/4`（`20 μs × 250`）的精确整数倍，因此状态机发出的 OST 封锁或解封在 `Sample time = -2` 调制器上能于当拍零点无延迟响应。
 
@@ -136,7 +136,7 @@ if SIM_FAST_STARTUP == 1
     SM_WAIT_TICKS = 2;             % 10 ms
     SM_RAMP_TICKS = [10, 6, 10];   % Boost 50ms, LLC 30ms, Inv 50ms
 else
-    SM_WAIT_TICKS = 300;           % 1.5 s (与 microinverter_stateM.c 一致)
+    SM_WAIT_TICKS = 300;           % 1.5 s (与 power_state.c 一致)
     SM_RAMP_TICKS = [200, 100, 200]; % Boost 1.0s, LLC 0.5s, Inv 1.0s
 end
 ```
@@ -185,7 +185,7 @@ end
   - `Discrete states = 16`：依次存放 `StateM, RiseStep, WaitTicks, StepTicks, Ref0, Ref1, Ref2, Boost_Running, LLC_Running, Inv_Running, Boost_OpenDuty, LLC_TBPRD, Inv_AmpScale, DCDC_Enable, DCDC_VRef, LatchedRunEn`。
   - `Sample time = [5e-3, 0]`，`Direct feedthrough = 1`。
 - **Parameters**：`SM_RISE_MODE, SM_WAIT_TICKS, SM_RAMP_TICKS, DUTY_BOOST_OPEN, TBPRD_LLC_START, TBPRD_LLC_TARGET, DCDC_VREF_TARGET`。
-- **核心逻辑**（严格对齐 [microinverter_stateM.c](APP/microinverter_stateM.c)）：
+- **核心逻辑**（严格对齐 [power_state.c](APP/power_state.c)）：
   - **Start**：`StateM = 0 (INIT)`，`Boost_OST = LLC_OST = Inv_OST = 1`，`Boost_OpenDuty = 0`，`LLC_TBPRD = TBPRD_LLC_START`，`Inv_AmpScale = 0`，`DCDC_Enable = 0`，`DCDC_VRef = DCDC_VREF_TARGET`。
   - **跳闸联动检查**（每拍开头）：若已启动级的 `TripFlag != 0`，立即撤销运行许可（调用 `StateMDisableAll` 逻辑：先置 `DCDC_Enable = 0`，再将三路 `OST = 1`、清零给定与 `Ref[0..2]`，返回 `WAIT`）。
   - **五态切换**：
@@ -273,7 +273,7 @@ end
   - `Discrete states = 2`：`[Index, Running]`
   - `Sample time = [20e-6, 12e-6]`，`Direct feedthrough = 1`。
 - **Parameters**：`TBPRD_INV, SINE_PTS, INV_MOD_IDX, INV_MOD_MODE, INV_MOD_MAX, INV_DUTY_MIN, INV_DUTY_MAX`。
-- **核心逻辑**（严格对齐 [inverter.c](APP/inverter.c#L341-L462)）：
+- **核心逻辑**（严格对齐 [inverter_drive.c](APP/inverter_drive.c#L341-L462)）：
   - **Start**：生成 1000 点 `sine_table[1000]`（注意 `rad = 2.0 * 3.14159 * i / 1000.0`；模式 0 存 `M * sin(rad)`，模式 1 存 `0.5 + 0.5 * M * sin(rad)`），`Index = 0`。
   - **运行判断**：当 `Inv_OST > 0.5 || Inv_HW_Trip > 0.5` 时，复位 `Index = 0`，输出零幅值初值（模式 0 输出 `CMPA3=0, CMPA4=1501, AQ_CSFA4=2`；模式 1 输出 `CMPA3=750, CMPA4=750, AQ_CSFA4=0`）。
   - **正常运行**：读取 `sine_table[Index]`，执行 `Inverter_UpdatePWM` 逻辑（整数截断 `(int)(TBPRD * val)` 与 DSP `(Uint16)` 强制转换一致），输出 `CMPA3, CMPA4, AQ_CSFA4`，并在 **Update** 中推进 `Index = (Index + 1) % 1000`。

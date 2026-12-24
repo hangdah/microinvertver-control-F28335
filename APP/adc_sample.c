@@ -1,11 +1,7 @@
-/*
- * adc_sample.c
- *
- * 八路同步采样数据处理模块（按双排序器 SEQ1 / SEQ2 分别更新）：
- *   Pair 0（输入侧，低压）  ：A0 = V_in，   B0 = I_in    -> SEQ1 ADCRESULT0 / ADCRESULT1
- *   Pair 1（Boost 级，低压）：A1 = V_75，   B1 = I_L     -> SEQ1 ADCRESULT2 / ADCRESULT3
- *   Pair 2（高压双电压）    ：A2 = V_400，  B2 = V_out   -> SEQ2 ADCRESULT8 / ADCRESULT9（DC-DC 侧共用读 V_400）
- *   Pair 3（逆变 LCL 双电流）：A3 = I_L_inv，B3 = I_L_out -> SEQ2 ADCRESULT10 / ADCRESULT11
+/**
+ * @file    adc_sample.c
+ * @brief   八路 ADC 同步采样数据处理、一阶滤波与物理量标定换算。
+ * @author  dah
  */
 
 #include "adc_sample.h"

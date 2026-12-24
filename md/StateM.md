@@ -6,7 +6,7 @@
 
 ## 1. 在 CCS 里跑一遍
 
-1. 在 CCS 中构建当前工程，确认编译了 [microinverter_stateM.c](APP/microinverter_stateM.c)，加载本次生成的 `.out`。
+1. 在 CCS 中构建当前工程，确认编译了 [power_state.c](APP/power_state.c)，加载本次生成的 `.out`。
 2. 在 [main.c](main.c) 的 `PowerApp_Start();` 这一行设置断点并运行到这里。此时 `PowerApp_Init()` 已完成，Timer1 尚未启动，适合查看或修改初值。
 3. 在 **Expressions** 中添加 `microinverter_stateM`，展开 `Config` 和 `State`。若当前作用域找不到这个静态变量，在 `Microinverter_StateM()` 内暂停，展开 `*p` 查看同一对象。
 4. 继续运行并确认停在 `Wait`。确认功率级断电后按第 2 节手动起机。
@@ -15,7 +15,7 @@
 
 ### 选择启动模式
 
-在上述断点处设置 `microinverter_stateM.Config.RiseMode`。要修改默认模式，改 [Microinverter_StateM_Init()](APP/microinverter_stateM.c) 中的 `p->Config.RiseMode` 并重新构建。
+在上述断点处设置 `microinverter_stateM.Config.RiseMode`。要修改默认模式，改 [Microinverter_StateM_Init()](APP/power_state.c) 中的 `p->Config.RiseMode` 并重新构建。
 
 | 模式 | 执行函数 | 行为 |
 | --- | --- | --- |
@@ -86,10 +86,10 @@ Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定�
 
 `Microinverter_StateM()` 只分派五个状态。`StateMWait()` 只负责等待，三种启动模式统一由 `StateMRise()` 分派，正常停机由 `StateMRise()` 和 `StateMRun()` 各自处理。`StateMErr()` 保留为空函数，目前没有自动进入 `Err` 的路径。
 
-其他模块需要发出命令时，包含 [microinverter_stateM.h](APP/APP_Libraries/microinverter_stateM.h)，通过同一个句柄操作。例如，下面的函数可用于处理一次正常停机请求。
+其他模块需要发出命令时，包含 [power_state.h](APP/APP_Libraries/power_state.h)，通过同一个句柄操作。例如，下面的函数可用于处理一次正常停机请求。
 
 ```c
-#include "microinverter_stateM.h"
+#include "power_state.h"
 
 void RequestStop(void)
 {

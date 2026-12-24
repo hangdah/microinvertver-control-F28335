@@ -1,11 +1,11 @@
-/*
- * inverter_control.c
- * 逆变器双闭环控制：50 Hz 离网电压外环（QPR）+ 输出电流前馈 + 逆变电感电流内环（P）
- * + 输出电压前馈 + 母线电压除法前馈。默认关闭，开环与直接启动期间不起作用。
+/**
+ * @file    inverter_control.c
+ * @brief   逆变双闭环控制（50 Hz 离网 QPR 外环 + 多路前馈 + P 电流内环，50 kHz 调度）。
+ * @author  dah
  */
 
 #include "inverter_control.h"
-#include "inverter.h"
+#include "inverter_drive.h"
 #include <math.h>
 
 #define INVERTER_CONTROL_TWO_PI  6.2831853f

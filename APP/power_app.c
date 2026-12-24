@@ -1,15 +1,15 @@
-/*
- * power_app.c
- *
- * 三级功率级应用入口：初始化功率级、ADC 和定时器，保持输出封锁。
+/**
+ * @file    power_app.c
+ * @brief   三级功率级应用入口：系统初始化、时基同步启动与预留后台任务。
+ * @author  dah
  */
 
 #include "power_app.h"
 #include "epwm.h"
-#include "inverter.h"
+#include "inverter_drive.h"
 #include "dcdc_control.h"
 #include "inverter_control.h"
-#include "microinverter_stateM.h"
+#include "power_state.h"
 #include "adc.h"
 #include "timer1.h"
 #include "DSP2833x_Device.h"

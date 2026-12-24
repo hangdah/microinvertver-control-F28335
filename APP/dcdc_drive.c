@@ -1,9 +1,10 @@
-/*
- * epwm_drive.c
- * ePWM1/ePWM2 的共用驱动实现：参数换算、发波使能与在线占空比更新。
+/**
+ * @file    dcdc_drive.c
+ * @brief   ePWM1（Boost）与 ePWM2（LLC）共用驱动的参数换算、启停及在线给定更新。
+ * @author  dah
  */
 
-#include "epwm_drive.h"
+#include "dcdc_drive.h"
 #include "epwm.h"
 
 // 默认值在程序装载时建立；重新初始化会使用当前 Config，不会恢复这些初值。

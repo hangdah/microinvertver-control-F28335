@@ -1,7 +1,7 @@
-/*
- * dcdc_control.h
- * DC-DC 闭环控制：支持 400 V 母线电压外环 + Boost 电感电流内环双闭环，以及单 Boost 电感电流环，
- * 由 ADC SEQ1 中断以 50 kHz 调度。
+/**
+ * @file    dcdc_control.h
+ * @brief   DC-DC 双闭环与单 Boost 电感电流环句柄及控制接口声明。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_DCDC_CONTROL_H_

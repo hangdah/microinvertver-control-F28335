@@ -1,21 +1,11 @@
-/*
- * timer1.c
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    timer1.c
+ * @brief   CPU Timer1 初始化与 5 ms 整机状态机调度中断入口。
+ * @author  dah
  */
 
 #include "timer1.h"
-#include "microinverter_stateM.h"
-#include "led.h"
-#include "function.h" // 包含模块化后的头文件
-
-// --- 模块化重构核心 ---
-// 旧 Boost 中断使用此句柄，当前定时器中断不访问它。
-extern EPWM1Controller* GetEPWM1Handle(void);
-// ----------------------
-
-#pragma CODE_SECTION(Timer1_IRQn, ".TI.ramfunc")
+#include "power_state.h"
 
 // 初始化 CPU Timer1，等待应用层统一启动。
 void Timer1_Init(float Freq, float Period)          // Freq: CPU 时钟频率，单位是 MHz; Period: 定时器周期，单位是 μs
@@ -72,17 +62,4 @@ interrupt void PowerApp_Timer1_IRQn(void)
 
     // 5. 清除 Timer1 中断标志，CPU INT13 无需应答 PIE。
     CpuTimer1Regs.TCR.bit.TIF = 1;
-}
-
-// 保留原 Boost 状态机中断，当前不挂载。
-interrupt void Timer1_IRQn(void)
-{
-
-    EPWM1Controller *p = GetEPWM1Handle();  // 获取指向主控制器的指针
-    EALLOW;
-    LED1_TOGGLE;
-//    SlowP(p);
-    State_M(p);
-    EDIS;
-
 }

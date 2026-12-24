@@ -1,27 +1,16 @@
-/*
- * adc.c
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    adc.c
+ * @brief   ADC 双排序器同步采样配置与 SEQ1/SEQ2 独立完成中断服务函数。
+ * @author  dah
  */
 
 #include "adc.h"
 #include "adc_sample.h"
 #include "dcdc_control.h"
-#include "inverter.h"
+#include "inverter_drive.h"
 #include "inverter_control.h"
-#include "led.h"
-#include "function.h" // 包含模块化后的头文件
-#include "dac.h"
-#include "sci.h"
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
-
-// --- 模块化重构核心 ---
-// 旧 Boost 中断使用此句柄，当前 ADC 中断不访问它。
-// 这使得本文件可以安全地访问到主控制器句柄
-extern EPWM1Controller* GetEPWM1Handle(void);
-// ----------------------
 
 
 /**
@@ -134,54 +123,5 @@ interrupt void ADC_SEQ2_IRQn(void)
     AdcRegs.ADCST.bit.INT_SEQ2_CLR = 1;
 
     // 4. 应答 PIE 第 1 组中断。
-    PieCtrlRegs.PIEACK.all = PIEACK_GROUP1;
-}
-
-// 保留原 Boost 双点采样中断，当前不挂载。
-#pragma CODE_SECTION(adc_isr, ".TI.ramfunc")
-interrupt void adc_isr(void)
-{
-    EPWM1Controller *p = GetEPWM1Handle();
-
-    if (AdcRegs.ADCST.bit.INT_SEQ1 == 1)
-    {
-        // 1. ADC采样
-        Process_Valley_Samples(p);
-        // 2. 环路计算
-        Control_Loop_Compute(p);
-        // 3. PWM更新
-        PWM_Update(p);
-        // 4. DAC数据Get
-#if DAC_DEBUG_ENABLE
-        DacDebug_DataGet(&DAC_Debug_1, p->pwm.Duty);
-#endif
-
-        AdcRegs.ADCST.bit.INT_SEQ1_CLR = 1;
-    }
-    else if (AdcRegs.ADCST.bit.INT_SEQ2 == 1)
-    {
-        // 1. ADC采样
-        Process_Peak_Samples(p);
-        // 2. 环路计算
-        Control_Loop_Compute(p);
-        // 3. PWM更新
-        PWM_Update(p);
-        // 4. DAC数据Get
-#if DAC_DEBUG_ENABLE
-        DacDebug_DataGet(&DAC_Debug_1, p->pwm.Duty);
-#endif
-
-        AdcRegs.ADCST.bit.INT_SEQ2_CLR = 1;
-    }
-
-#if SCI_COMM_ENABLE
-    // data_1~data_4当前依次映射IL、I_Ref、Duty和Vout
-    SCIA_Debug_Capture(&SCIA_Debug_1,
-                       p->adc.Vin,
-                       p->adc.Vout,
-                       p->adc.IL,
-                       p->adc.Iout);
-#endif
-
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP1;
 }

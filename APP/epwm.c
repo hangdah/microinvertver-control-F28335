@@ -1,8 +1,7 @@
-/*
- * epwm.c
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    epwm.c
+ * @brief   底层 ePWM1～ePWM6 外设寄存器初始化、时基控制与 ADC 触发配置。
+ * @author  dah
  */
 
 #include "epwm.h"

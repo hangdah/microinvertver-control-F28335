@@ -1,11 +1,11 @@
-/*
- * dcdc_control.c
- * DC-DC 闭环控制：支持双闭环（400 V 母线电压外环 5 kHz + Boost 电感电流内环 50 kHz）
- * 与单 Boost 电感电流环（50 kHz，旁路电压外环）。默认关闭，开环和直接启动期间不起作用。
+/**
+ * @file    dcdc_control.c
+ * @brief   DC-DC 闭环控制（支持 400 V 双闭环与单 Boost 电感电流环，50 kHz 调度）。
+ * @author  dah
  */
 
 #include "dcdc_control.h"
-#include "epwm_drive.h"
+#include "dcdc_drive.h"
 
 // 默认值在程序装载时建立；PI 参数、电流目标和限幅均为占位值，须按硬件参数整定。
 static DCDCControlController dcdc_control_controller =

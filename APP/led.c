@@ -1,8 +1,7 @@
-/*
- * led.c
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    led.c
+ * @brief   板载 LED GPIO 初始化驱动。
+ * @author  dah
  */
 
 #include "led.h"

@@ -1,8 +1,7 @@
-/*
- * timer0.h
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    timer0.h
+ * @brief   CPU Timer0 初始化与中断服务函数声明。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_TIMER0_H_

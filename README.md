@@ -15,7 +15,7 @@
 
 ### 系统状态机
 
-Timer1 每 5 ms 调度一次 [Microinverter_StateM()](APP/microinverter_stateM.c)。三种启动模式都经过 `Rise`。
+Timer1 每 5 ms 调度一次 [Microinverter_StateM()](APP/power_state.c)。三种启动模式都经过 `Rise`。
 
 ```text
 Init  上电初始化，封锁四路 ePWM
@@ -59,11 +59,11 @@ ADC 工作在双排序器独立运行（`SEQ_CASC = 0`）、同步采样模式�
 ```text
 main.c                       程序入口
 └─ APP/power_app.c           系统初始化、时基和中断启动、后台任务
-   ├─ APP/epwm_drive.c       ePWM1/2 共用驱动，分别管理 Boost 和 LLC
+   ├─ APP/dcdc_drive.c       ePWM1/2 共用驱动，分别管理 Boost 和 LLC
    ├─ APP/dcdc_control.c     DC-DC 闭环控制（支持 400 V 电压外环 + Boost 电流内环双闭环及单 Boost 电流环，默认关闭，由 ADC SEQ1 中断调度）
-   ├─ APP/inverter.c         ePWM3/4 初始化、正弦表生成、调制度写入及 50 kHz 查表步进（由 ADC SEQ2 中断调度）
+   ├─ APP/inverter_drive.c         ePWM3/4 初始化、正弦表生成、调制度写入及 50 kHz 查表步进（由 ADC SEQ2 中断调度）
    ├─ APP/inverter_control.c 逆变双闭环控制（50 Hz 离网 QPR 电压外环 + 多路前馈 + P 电流内环，默认关闭，由 ADC SEQ2 中断调度）
-   ├─ APP/microinverter_stateM.c  整机五态调度、软启动模式选择和正常停机，Err 留空
+   ├─ APP/power_state.c  整机五态调度、软启动模式选择和正常停机，Err 留空
    ├─ APP/adc.c              SEQ1/SEQ2 双排序器配置和独立采样中断入口
    │  └─ APP/adc_sample.c    八路原始码读取、引脚电压换算、一阶滤波与物理量映射
    └─ APP/timer1.c           Timer1 配置和慢速中断入口
@@ -115,15 +115,15 @@ ePWM3/ePWM4 使用相同的 `TBPRD` 和 TBCLK 分频。同步后，ePWM3 从零�
 
 | 模块 | CCS 中的对象名 | 结构体定义 | 获取接口及实现 |
 | --- | --- | --- | --- |
-| 整机状态机 | `microinverter_stateM` | [MicroinverterStateMController](APP/APP_Libraries/microinverter_stateM.h) | [GetMicroinverterStateMHandle()](APP/microinverter_stateM.c) |
-| Boost · ePWM1 | `epwm1_drive_controller` | [EPWMDriveController](APP/APP_Libraries/epwm_drive.h) | [GetEPWM1DriveHandle()](APP/epwm_drive.c) |
-| LLC · ePWM2 | `epwm2_drive_controller` | [EPWMDriveController](APP/APP_Libraries/epwm_drive.h) | [GetEPWM2DriveHandle()](APP/epwm_drive.c) |
+| 整机状态机 | `microinverter_stateM` | [MicroinverterStateMController](APP/APP_Libraries/power_state.h) | [GetMicroinverterStateMHandle()](APP/power_state.c) |
+| Boost · ePWM1 | `epwm1_drive_controller` | [EPWMDriveController](APP/APP_Libraries/dcdc_drive.h) | [GetEPWM1DriveHandle()](APP/dcdc_drive.c) |
+| LLC · ePWM2 | `epwm2_drive_controller` | [EPWMDriveController](APP/APP_Libraries/dcdc_drive.h) | [GetEPWM2DriveHandle()](APP/dcdc_drive.c) |
 | DC-DC 闭环 | `dcdc_control_controller` | [DCDCControlController](APP/APP_Libraries/dcdc_control.h) | [GetDCDCControlHandle()](APP/dcdc_control.c) |
-| 逆变桥 · ePWM3/4 | `inverter_controller` | [InverterController](APP/APP_Libraries/inverter.h) | [GetInverterHandle()](APP/inverter.c) |
+| 逆变桥 · ePWM3/4 | `inverter_controller` | [InverterController](APP/APP_Libraries/inverter_drive.h) | [GetInverterHandle()](APP/inverter_drive.c) |
 | 逆变双闭环 | `inverter_control_controller` | [InverterControlController](APP/APP_Libraries/inverter_control.h) | [GetInverterControlHandle()](APP/inverter_control.c) |
 | ADC 采样 | `adc_sample` | [ADCSample](APP/APP_Libraries/adc_sample.h) | [GetADCSampleHandle()](APP/adc_sample.c) |
 
-**注意区分两个 Boost 接口。** 当前驱动使用 `GetEPWM1DriveHandle()`。名称相近的 `GetEPWM1Handle()` 返回旧算法对象 `epwm1_controller`，两者的数据互相独立。
+**说明**：原模板旧控制器 `function.c/.h` 及旧中断 `adc_isr()`、`Timer1_IRQn()` 已删除，Boost 驱动统一使用 `GetEPWM1DriveHandle()`。
 
 ### 中断与对象的读写关系
 
@@ -178,11 +178,10 @@ Timer1 和 ADC SEQ2 中断访问同一个 `inverter_controller`，全工程不�
 
 **ADC 采样**按物理量保存八份独立的 `ADCSampleChannel`：`V_in`（A0）、`I_in`（B0）、`V_75`（A1）、`I_L`（B1）、`V_400`（A2）、`V_out`（B2）、`I_L_inv`（A3）、`I_L_out`（B3）。以 `V_in` 为例，CCS 中查看 `adc_sample.V_in.Raw`（12 位原始码）、`adc_sample.V_in.Voltage`（引脚电压）和 `adc_sample.V_in.FilteredVoltage`（滤波后电压）。每路独立计算 `ActualValue = Gain * FilteredVoltage + Offset`。默认输出仍为引脚电压（V），配置传感器标定参数后可通过 `GetADCSampleHandle()->V_400.ActualValue` 等方式读取对应物理量；逆变侧 `I_L_inv` 与 `I_L_out` 严格同步锁存，可直接做差计算 LCL 电容电流 `i_C = I_L_inv - I_L_out`。
 
-### 旧控制器和调试对象
+### 其他调试与算法对象
 
 | 对象或类型 | 结构和当前用途 |
 | --- | --- |
-| [EPWM1Controller](APP/APP_Libraries/function.h) · `epwm1_controller` | [function.c](APP/function.c) 保留的旧 Boost 对象。`flag` 管状态，`pwm` 管驱动参数，`adc` 保存旧采样及标定，`ctr` 包含 PI 和滑模控制器。旧 `adc_isr()` 和 `Timer1_IRQn()` 使用它，当前未挂载 |
 | [MPPT](APP/APP_Libraries/mppt.h) | `uinv_dcdc_mppt_t_I` 和 `uinv_dcdc_mppt_t_V` 是两种算法数据类型，当前主流程未调用 |
 | [DAC_Debug_1](APP/dac.c) / [SCIA_Debug_1](APP/sci.c) | DAC 和串口调试对象。当前 `ADC_SEQ1_IRQn()` / `ADC_SEQ2_IRQn()` 未向它们提交采样数据 |
 | `CpuTimer1`、`AdcRegs`、`EPwm1Regs` 等 | TI 设备支持库提供的定时器对象和外设寄存器映射，与上面的应用层对象分开管理 |

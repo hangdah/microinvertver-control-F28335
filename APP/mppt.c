@@ -1,8 +1,7 @@
-/*
- * mppt.c
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    mppt.c
+ * @brief   光伏 MPPT 扰动观察法（电流/电压参考）算法实现（当前未接入主流程）。
+ * @author  dah
  */
 
 #include "mppt.h"

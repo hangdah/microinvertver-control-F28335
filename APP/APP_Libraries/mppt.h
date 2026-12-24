@@ -1,8 +1,7 @@
-/*
- * mppt.h
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    mppt.h
+ * @brief   光伏 MPPT 扰动观察法数据结构与接口声明。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_MPPT_H_

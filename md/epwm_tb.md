@@ -5,8 +5,8 @@
 对应源码位置：
 
 - 时钟与全局时基控制：[DSP2833x_SysCtrl.c](DSP2833x_Librsries/DSP2833x_SysCtrl.c)、[power_app.c](APP/power_app.c)、[epwm.c](APP/epwm.c)
-- Boost / LLC 驱动配置：[epwm_drive.c](APP/epwm_drive.c)、[epwm.c](APP/epwm.c)、[microinverter_stateM.c](APP/microinverter_stateM.c)
-- 逆变器 ePWM3/4 配置：[inverter.c](APP/inverter.c)
+- Boost / LLC 驱动配置：[dcdc_drive.c](APP/dcdc_drive.c)、[epwm.c](APP/epwm.c)、[power_state.c](APP/power_state.c)
+- 逆变器 ePWM3/4 配置：[inverter_drive.c](APP/inverter_drive.c)
 
 ---
 
@@ -73,7 +73,7 @@ flowchart LR
 | **ePWM3** | `TB_SYNC_DISABLE` | `TB_ENABLE` | `0` | `TB_UP` | 经 `ePWM2` 接收同步脉冲，立即将 `TBCTR` 装载为 `0` 并向上计数 |
 | **ePWM4** | `TB_SYNC_DISABLE` | `TB_ENABLE` | `1500` (`TBPRD`) | `TB_DOWN` | 直接接收 `ePWM1` 同步脉冲，立即将 `TBCTR` 装载为 `1500` 并向下计数 |
 
-> 注意：[epwm.c](APP/epwm.c) 中保留的 `EPWM3_Init()` / `EPWM4_Init()`（ePWM3 周期零点输出同步给 ePWM4 的旧配置）当前主流程**未调用**；实际生效的是 [inverter.c](APP/inverter.c) 中的 `Inverter_EPWM3_Init()` 与 `Inverter_EPWM4_Init()`。
+> 注意：[epwm.c](APP/epwm.c) 中保留的 `EPWM3_Init()` / `EPWM4_Init()`（ePWM3 周期零点输出同步给 ePWM4 的旧配置）当前主流程**未调用**；实际生效的是 [inverter_drive.c](APP/inverter_drive.c) 中的 `Inverter_EPWM3_Init()` 与 `Inverter_EPWM4_Init()`。
 
 ### 3.2 各模块之间的实际相位关系
 

@@ -1,10 +1,11 @@
-/*
- * microinverter_stateM.h
- * 整机五态调度。开环模式下 Boost 调占空比，LLC 调周期，逆变器调正弦幅值。
+/**
+ * @file    power_state.h
+ * @brief   整机五态机状态枚举、启动模式、句柄及调度接口声明。
+ * @author  dah
  */
 
-#ifndef APP_APP_LIBRARIES_MICROINVERTER_STATEM_H_
-#define APP_APP_LIBRARIES_MICROINVERTER_STATEM_H_
+#ifndef APP_APP_LIBRARIES_POWER_STATE_H_
+#define APP_APP_LIBRARIES_POWER_STATE_H_
 
 #include "DSP2833x_Device.h"
 
@@ -70,4 +71,4 @@ void Microinverter_StateM_Init(MicroinverterStateMController *p);
 // 每 5 ms 调度一次当前状态，开环模式依次使能 Boost、LLC 和逆变器。
 void Microinverter_StateM(MicroinverterStateMController *p);
 
-#endif /* APP_APP_LIBRARIES_MICROINVERTER_STATEM_H_ */
+#endif /* APP_APP_LIBRARIES_POWER_STATE_H_ */

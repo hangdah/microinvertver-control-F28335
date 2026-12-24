@@ -1,10 +1,11 @@
-/*
- * inverter.h
- * ePWM3/ePWM4 逆变器句柄、配置及开环控制接口。
+/**
+ * @file    inverter_drive.h
+ * @brief   ePWM3/ePWM4 逆变器句柄、调制模式及驱动控制接口声明。
+ * @author  dah
  */
 
-#ifndef APP_APP_LIBRARIES_INVERTER_H_
-#define APP_APP_LIBRARIES_INVERTER_H_
+#ifndef APP_APP_LIBRARIES_INVERTER_DRIVE_H_
+#define APP_APP_LIBRARIES_INVERTER_DRIVE_H_
 
 #include "DSP2833x_Device.h"
 #include "epwm.h"
@@ -122,4 +123,4 @@ void Inverter_Step(InverterController *p);
  */
 void Inverter_SetModulation(InverterController *p, float modulation);
 
-#endif /* APP_APP_LIBRARIES_INVERTER_H_ */
+#endif /* APP_APP_LIBRARIES_INVERTER_DRIVE_H_ */

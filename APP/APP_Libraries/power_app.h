@@ -1,14 +1,14 @@
-/*
- * power_app.h
- *
- * 三级功率级应用接口，以及 ePWM1/ePWM2 驱动接口。
+/**
+ * @file    power_app.h
+ * @brief   三级功率级应用入口接口及 Flash/RAM 启动配置宏。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_POWER_APP_H_
 #define APP_APP_LIBRARIES_POWER_APP_H_
 
 // 同时提供 ePWM1/2 句柄以及按通道设置占空比的接口。
-#include "epwm_drive.h"
+#include "dcdc_drive.h"
 
 /* 1：Flash 启动，复制 RAM 函数并调用 InitFlash；0：RAM 启动。
  * 此选择必须与工程的实际链接布局一致。 */

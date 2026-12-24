@@ -1,8 +1,7 @@
-/*
- * exit.c
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    exit.c
+ * @brief   外部中断 XINT1/XINT2（按键与外部触发）初始化与中断服务函数。
+ * @author  dah
  */
 
 #include "exit.h"

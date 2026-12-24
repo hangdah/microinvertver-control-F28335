@@ -1,18 +1,13 @@
-/*
- * microinverter_stateM.c
- * Timer1 每 5 ms 推进一次整机状态机。开环起机顺序为 Boost、LLC、逆变器。
- * Boost 调占空比，LLC 调周期，逆变器调正弦幅值。初始化和正常停机时封锁四路 ePWM。
- *
- * 每拍由 Microinverter_StateM() 调度当前状态，检查已启动级的 OST，尚未接入采样保护。
- * 正常起机：Init 上电初始化 → Wait 等待许可 → Rise 按模式启动 → Run 运行。
- * 中途退出：撤销运行许可回到 Wait；Err 仅保留空函数。
- * 下文的“一拍”指一次 Timer1 中断，所有计数器都以 5 ms 为单位。
+/**
+ * @file    power_state.c
+ * @brief   5 ms 整机五态调度状态机（开环软启动、单电流环闭环软启动、直接启动与停机联锁）。
+ * @author  dah
  */
 
-#include "microinverter_stateM.h"
+#include "power_state.h"
 #include "dcdc_control.h"
-#include "epwm_drive.h"
-#include "inverter.h"
+#include "dcdc_drive.h"
+#include "inverter_drive.h"
 #include "inverter_control.h"
 #include <string.h>
 

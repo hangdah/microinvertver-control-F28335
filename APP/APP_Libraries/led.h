@@ -1,8 +1,7 @@
-/*
- * led.h
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    led.h
+ * @brief   板载 LED 初始化及开关翻转宏定义。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_LED_H_

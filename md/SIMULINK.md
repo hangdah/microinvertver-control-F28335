@@ -2,7 +2,7 @@
 
 本文档面向负责在用户基础 Simulink 主电路模型上进行控制搭建与联调的 Agent。目标是**不使用 Simulink / Simscape 自带的 PID Controller、PWM Generator、Stateflow、Discrete Filter 等现成控制模块**，全部采用**模块化的 MATLAB Function 模块**，通过显式多速率离散采样时间与 `persistent` 内部状态，严格按本仓库 TMS320F28335 实际工程架构复现从 **ADC 双排序器错峰采样 → 中断调度 → 状态机 → 环路/查表计算 → ePWM/SPWM 发波与死区/OST 封锁** 的完整数字控制链路。
 
-> **对应 DSP 源码基准**：[power_app.c](APP/power_app.c)、[adc.c](APP/adc.c)、[adc_sample.c](APP/adc_sample.c)、[microinverter_stateM.c](APP/microinverter_stateM.c)、[dcdc_control.c](APP/dcdc_control.c)、[inverter.c](APP/inverter.c)、[epwm_drive.c](APP/epwm_drive.c)、[epwm.c](APP/epwm.c)、[epwm_tb.md](epwm_tb.md)。
+> **对应 DSP 源码基准**：[power_app.c](APP/power_app.c)、[adc.c](APP/adc.c)、[adc_sample.c](APP/adc_sample.c)、[power_state.c](APP/power_state.c)、[dcdc_control.c](APP/dcdc_control.c)、[inverter_drive.c](APP/inverter_drive.c)、[dcdc_drive.c](APP/dcdc_drive.c)、[epwm.c](APP/epwm.c)、[epwm_tb.md](epwm_tb.md)。
 
 ---
 
@@ -74,12 +74,12 @@ flowchart LR
 | :-: | :--- | :--- | :--- | :--- | :--- |
 | 1 | `ADC_SEQ1_Sample` | `adc.c` + `adc_sample.c` (SEQ1) | `Discrete` | `[20e-6, 0]` | `0, 20, 40... μs`：对齐 ePWM1 波谷 |
 | 2 | `ADC_SEQ2_Sample` | `adc.c` + `adc_sample.c` (SEQ2) | `Discrete` | `[20e-6, 10e-6]` | `10, 30, 50... μs`：对齐 ePWM3 峰值，与 SEQ1 错开 10 μs |
-| 3 | `System_StateM` | `timer1.c` + `microinverter_stateM.c` | `Discrete` | `[5e-3, 0]` | `0, 5, 10... ms`：5 ms 节拍整机五态调度 |
+| 3 | `System_StateM` | `timer1.c` + `power_state.c` | `Discrete` | `[5e-3, 0]` | `0, 5, 10... ms`：5 ms 节拍整机五态调度 |
 | 4 | `DCDC_Control` | `adc.c` (SEQ1 step2~3) + `dcdc_control.c` | `Discrete` | `[20e-6, 2e-6]` | `2, 22, 42... μs`：模拟 ~2 μs ADC+ISR 延迟，消除与 ePWM1 零点的代数环与竞争 |
-| 5 | `Inverter_Control` | `adc.c` (SEQ2 step2) + `inverter.c` | `Discrete` | `[20e-6, 12e-6]` | `12, 32, 52... μs`：模拟 ~2 μs ADC+ISR 延迟，写入值在 ePWM3 下个零点（`20 μs`）和 ePWM4 下个零点（`30 μs`）生效 |
-| 6 | `ePWM1_Boost_Mod` | `epwm.c` (`EPWM1_Init`) + `epwm_drive.c` | `Discrete` | `Ts_pwm` | 150 kHz 离散增减计数器 + 零点影子装载 + 零占空比特判 + 0.2 μs 死区 |
-| 7 | `ePWM2_LLC_Mod` | `epwm.c` (`EPWM2_Init`) + `epwm_drive.c` | `Discrete` | `Ts_pwm` | 600→300 kHz 可变周期离散增减计数器 + 零点装载 `TBPRD` + 0.1 μs 死区 |
-| 8 | `ePWM3_4_Inv_Mod` | `inverter.c` (`Inverter_EPWM3/4_Init`) | `Discrete` | `Ts_pwm` | 50 kHz 双臂反相 180° 离散增减计数器 + 各自零点影子装载 + 0.3 μs 死区 |
+| 5 | `Inverter_Control` | `adc.c` (SEQ2 step2) + `inverter_drive.c` | `Discrete` | `[20e-6, 12e-6]` | `12, 32, 52... μs`：模拟 ~2 μs ADC+ISR 延迟，写入值在 ePWM3 下个零点（`20 μs`）和 ePWM4 下个零点（`30 μs`）生效 |
+| 6 | `ePWM1_Boost_Mod` | `epwm.c` (`EPWM1_Init`) + `dcdc_drive.c` | `Discrete` | `Ts_pwm` | 150 kHz 离散增减计数器 + 零点影子装载 + 零占空比特判 + 0.2 μs 死区 |
+| 7 | `ePWM2_LLC_Mod` | `epwm.c` (`EPWM2_Init`) + `dcdc_drive.c` | `Discrete` | `Ts_pwm` | 600→300 kHz 可变周期离散增减计数器 + 零点装载 `TBPRD` + 0.1 μs 死区 |
+| 8 | `ePWM3_4_Inv_Mod` | `inverter_drive.c` (`Inverter_EPWM3/4_Init`) | `Discrete` | `Ts_pwm` | 50 kHz 双臂反相 180° 离散增减计数器 + 各自零点影子装载 + 0.3 μs 死区 |
 
 ---
 
@@ -237,7 +237,7 @@ end
 ### 模块 3：`System_StateM`（`SampleTime = [5e-3, 0]`）
 - **输入**：`RunEnable, Boost_Trip, LLC_Trip, Inv_Trip, V_400_Filt` + 参数 `P`
 - **输出**：`StateM, RiseStep, Boost_OST, LLC_OST, Inv_OST, Boost_OpenDuty, LLC_TBPRD, Inv_AmpScale, DCDC_Enable, DCDC_VRef`
-- **核心逻辑**（与 [microinverter_stateM.c](APP/microinverter_stateM.c) 逐分支一致）：
+- **核心逻辑**（与 [power_state.c](APP/power_state.c) 逐分支一致）：
   - 用 `persistent` 保存 `stateM (0=INIT, 1=WAIT, 2=RISE, 3=RUN, 4=ERR)`、`riseStep (0=BOOST, 1=LLC, 2=INV)`、`waitTicks`、`stepTicks`、`ref (1x3)`、`boostRun/llcRun/invRun`、`boostOpenDuty`、`llcTbprd`、`invAmpScale`、`dcdcEn`、`dcdcVref`。
   - 每拍先检查已启动级的 `Trip` 标志，若任一跳闸则撤销本次运行许可（强制 `RunEnable_eff = 0`）。
   - `StateMDisableAll` 内部子函数顺序：先置 `dcdcEn = 0`，再置 `boostRun = llcRun = invRun = 0`（三路 `OST = 1`），预置 `boostOpenDuty = 0`、`llcTbprd = P.TBPRD_LLC_START`、`invAmpScale = 0`、`ref = [0, 0, 0]`，返回 `WAIT`。
@@ -348,7 +348,7 @@ end
 ### 模块 5：`Inverter_Control`（`SampleTime = [20e-6, 12e-6]`）
 - **输入**：`Inv_OST, Inv_AmpScale, Inv_HW_Trip` + 参数 `P`
 - **输出**：`CMPA3, CMPA4, AQ_CSFA4, Inv_TripOut`
-- **核心代码**（严格对齐 [inverter.c](APP/inverter.c#L341-L462)）：
+- **核心代码**（严格对齐 [inverter_drive.c](APP/inverter_drive.c#L341-L462)）：
   - `persistent sineTable idx`：首次运行时生成 `1000` 点正弦表（`rad = 2*3.14159*(0:P.SINE_PTS-1)/P.SINE_PTS`；模式 0 为 `M*sin(rad)`，模式 1 为 `0.5 + 0.5*M*sin(rad)`）。
   - 若 `Inv_OST > 0.5 || Inv_HW_Trip > 0.5`：重置 `idx = 0`，输出零幅值比较值（模式 0：`CMPA3=0, CMPA4=P.TBPRD_INV+1, AQ_CSFA4=2`；模式 1：`CMPA3=floor(0.5*P.TBPRD_INV), CMPA4=CMPA3, AQ_CSFA4=0`）。
   - 正常运行时：取 `sineTable(idx + 1)`，按 `P.INV_MOD_MODE` 和 `Inv_AmpScale` 限幅计算 `CMPA3, CMPA4, AQ_CSFA4`（使用 `floor(...)` 匹配 C 语言 `(Uint16)` 截断），最后 `idx = mod(idx + 1, P.SINE_PTS)`。

@@ -13,9 +13,9 @@
 - 硬件拓扑、ePWM/GPIO 分配、驱动有效电平、频率、死区、调制方式及启停顺序未确认时，应先说明缺失信息，不自行作影响硬件的假设。待确认项集中维护在 `README.md`。
 - ADC 采用双排序器同步采样：SEQ1 采 Pair 0（A0=`V_in`/B0=`I_in`）、Pair 1（A1=`V_75`/B1=`I_L`），SEQ2 采 Pair 2（A2=`V_400`/B2=`V_out`）、Pair 3（A3=`I_L_inv`/B3=`I_L_out`）；传感器标定系数待实测填入，不沿用旧 Boost 标定。
 - 接入闭环前先确认各级控制分工、反馈信号、采样时序和控制周期。原有 PI/SMC/MPPT 按需评估复用，未经明确要求不批量删除或重构。
-- `power_app.c/.h` 仅负责系统与三级功率级调度；`epwm_drive.c/.h` 以两个独立的 `EPWMDriveController` 管理 ePWM1/2，`inverter.c/.h` 以 `InverterController` 管理 ePWM3/4。逆变移植依据为 `inverter.md`，参考 ePWM1/ePWM2 必须映射到本工程 ePWM3/ePWM4。句柄生效模式、正弦表格式、初始比较值和 ePWM4 相位须保持一致；未经明确要求不启用其他 ADC 触发源。
+- `power_app.c/.h` 仅负责系统与三级功率级调度；`dcdc_drive.c/.h` 以两个独立的 `EPWMDriveController` 管理 ePWM1/2，`inverter_drive.c/.h` 以 `InverterController` 管理 ePWM3/4。逆变移植依据为 `inverter.md`，参考 ePWM1/ePWM2 必须映射到本工程 ePWM3/ePWM4。句柄生效模式、正弦表格式、初始比较值和 ePWM4 相位须保持一致；未经明确要求不启用其他 ADC 触发源。
 - 逆变参数位于句柄的 `Config` 中，初始化换算到 `PWM`，前台和 ISR 通过同一对象的 `State` 协作。修改配置后须先冻结时基、关闭中断，再重新初始化；不通过宏或分散变量绕开句柄。
-- ePWM1/2 同样使用 `Config` / `PWM` / `State`；初始占空比位于 `Config.Duty`，在线给定位于 `State.Duty`。保留 `EPWM1_SetDuty()` / `EPWM2_SetDuty()` 包装接口，不恢复分散的 `EPWM1_Duty` / `EPWM2_Duty` 全局变量。旧 `GetEPWM1Handle()` 属于历史控制算法，不用于新驱动模块。
+- ePWM1/2 同样使用 `Config` / `PWM` / `State`；初始占空比位于 `Config.Duty`，在线给定位于 `State.Duty`。保留 `EPWM1_SetDuty()` / `EPWM2_SetDuty()` 包装接口，不恢复分散的 `EPWM1_Duty` / `EPWM2_Duty` 全局变量。原模板旧控制文件 `function.c/.h` 已移除。
 - 上电初始化期间保持各级功率输出关断。新增功率级时明确各级使能、启动斜坡、停机及故障联动关断；现有 `PWM_Disable()` 仅关断 ePWM1。
 - 修改 PWM、ADC、时钟、同步、Trip-Zone 或中断前确认上下文与用途，记录新增或修改的变量、参数和函数，并评估执行时间。
 - 保留原文件的编码和换行格式，应用层代码保持 UTF-8 无 BOM。MATLAB 图中的 title、xlabel、ylabel、legend 和其他文本使用英文。
@@ -24,7 +24,7 @@
 
 ## Project Structure & Module Organization
 
-This repository is a Code Composer Studio (CCS) project for the TMS320F28335, moving from open-loop operation to system-level closed-loop control of Boost, LLC and Inverter stages. `main.c` calls the application startup and a reserved background task in `APP/power_app.c`. Legacy control logic remains in `APP/function.c` and is not used by the current application; its handle is now named `EPWM1Controller` / `GetEPWM1Handle()`. Peripherals live in `APP/`, with public declarations in `APP/APP_Libraries/`. Device-support sources, linker command files, assembly startup code, and `IQmath.lib` are under `DSP2833x_Librsries/`. CCS metadata is stored in `.project`, `.cproject`, and `.ccsproject`; the target connection is defined by `targetConfigs/TMS320F28335.ccxml`. Treat `Debug/` as generated build output.
+This repository is a Code Composer Studio (CCS) project for the TMS320F28335, moving from open-loop operation to system-level closed-loop control of Boost, LLC and Inverter stages. `main.c` calls the application startup and a reserved background task in `APP/power_app.c`. Legacy `APP/function.c` has been removed. Peripherals live in `APP/`, with public declarations in `APP/APP_Libraries/`. Device-support sources, linker command files, assembly startup code, and `IQmath.lib` are under `DSP2833x_Librsries/`. CCS metadata is stored in `.project`, `.cproject`, and `.ccsproject`; the target connection is defined by `targetConfigs/TMS320F28335.ccxml`. Treat `Debug/` as generated build output.
 
 ## Build, Test, and Development Commands
 
@@ -34,7 +34,7 @@ This repository is a Code Composer Studio (CCS) project for the TMS320F28335, mo
 
 The project expects TI C2000 Compiler `22.6.1.LTS`. Generated makefiles contain machine-specific absolute paths, so prefer rebuilding through CCS after moving the repository; do not hand-edit files under `Debug/`.
 
-Known build caveat: project metadata references the absent `28335_RAM_lnk.cmd`, while existing Debug build records use `DSP2833x_Librsries/F28335.cmd`. Confirm the intended deployment before changing linker settings. The application now uses `#if POWER_APP_FLASH_ENABLE`, defaulting to Flash startup. After the PWM driver rename to `epwm_drive.c`, regenerate build files through CCS; do not repair stale generated makefiles manually.
+Known build caveat: project metadata references the absent `28335_RAM_lnk.cmd`, while existing Debug build records use `DSP2833x_Librsries/F28335.cmd`. Confirm the intended deployment before changing linker settings. The application now uses `#if POWER_APP_FLASH_ENABLE`, defaulting to Flash startup. After the PWM driver rename to `dcdc_drive.c`, regenerate build files through CCS; do not repair stale generated makefiles manually.
 
 ## Coding Style & Naming Conventions
 

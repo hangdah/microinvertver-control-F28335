@@ -1,8 +1,7 @@
-/*
- * adc.h
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    adc.h
+ * @brief   ADC 双排序器初始化及 SEQ1/SEQ2 中断接口声明。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_ADC_H_
@@ -16,9 +15,5 @@
 void ADC_Init(void);
 interrupt void ADC_SEQ1_IRQn(void);
 interrupt void ADC_SEQ2_IRQn(void);
-Uint16 Read_ADC_CH0_Value(void);
-interrupt void  adc_isr(void);
-
-
 
 #endif /* APP_APP_LIBRARIES_ADC_H_ */

@@ -1,7 +1,7 @@
-/*
- * sci.h
- *
- * SCI-A轮询通信驱动。
+/**
+ * @file    sci.h
+ * @brief   SCI-A 轮询串口通信与调试缓存接口声明。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_SCI_H_

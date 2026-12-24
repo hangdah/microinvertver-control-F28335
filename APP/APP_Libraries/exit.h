@@ -1,8 +1,7 @@
-/*
- * exit.h
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    exit.h
+ * @brief   外部中断 XINT1/XINT2 初始化与中断服务函数声明。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_EXIT_H_

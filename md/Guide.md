@@ -11,7 +11,7 @@
 
 ## 模式总览
 
-启动模式由 [APP/microinverter_stateM.c](APP/microinverter_stateM.c) 中 `Microinverter_StateM_Init()` 里的 `p->Config.RiseMode` 决定（CCS 中对应表达式 `microinverter_stateM.Config.RiseMode`）：
+启动模式由 [APP/power_state.c](APP/power_state.c) 中 `Microinverter_StateM_Init()` 里的 `p->Config.RiseMode` 决定（CCS 中对应表达式 `microinverter_stateM.Config.RiseMode`）：
 
 | 模式枚举值 | 数值 | 对应调度函数 | 行为简介 | 当前工程状态 |
 | --- | :-: | --- | --- | --- |
@@ -27,7 +27,7 @@
 
 ### 1.1 状态机模式与斜坡时间参数
 
-- **所在文件**：[APP/microinverter_stateM.c](APP/microinverter_stateM.c) → `Microinverter_StateM_Init()`
+- **所在文件**：[APP/power_state.c](APP/power_state.c) → `Microinverter_StateM_Init()`
 - **句柄对象名**：`microinverter_stateM`
 
 | 源码赋值位置（代码名称） | CCS 观察/修改表达式 | 默认值 | 含义与换算 |
@@ -42,7 +42,7 @@
 
 ### 1.2 Boost（ePWM1）开环目标参数
 
-- **所在文件**：[APP/epwm_drive.c](APP/epwm_drive.c) → `epwm1_drive_controller` 静态初值
+- **所在文件**：[APP/dcdc_drive.c](APP/dcdc_drive.c) → `epwm1_drive_controller` 静态初值
 - **句柄对象名**：`epwm1_drive_controller`
 
 | 结构体字段（代码名称） | CCS 表达式 | 默认值 | 含义与单位 |
@@ -54,7 +54,7 @@
 
 ### 1.3 LLC（ePWM2）开环目标参数
 
-- **所在文件**：[APP/epwm_drive.c](APP/epwm_drive.c) → `epwm2_drive_controller` 静态初值
+- **所在文件**：[APP/dcdc_drive.c](APP/dcdc_drive.c) → `epwm2_drive_controller` 静态初值
 - **句柄对象名**：`epwm2_drive_controller`
 
 | 结构体字段（代码名称） | CCS 表达式 | 默认值 | 含义与单位 |
@@ -66,7 +66,7 @@
 
 ### 1.4 逆变器（ePWM3 / ePWM4）开环目标参数
 
-- **所在文件**：[APP/inverter.c](APP/inverter.c) → `inverter_controller` 静态初值
+- **所在文件**：[APP/inverter_drive.c](APP/inverter_drive.c) → `inverter_controller` 静态初值
 - **句柄对象名**：`inverter_controller`
 
 | 结构体字段（代码名称） | CCS 表达式 | 默认值 | 含义与单位 |
@@ -98,7 +98,7 @@
 
 ### 2.1 状态机模式与等待时间参数
 
-- **所在文件**：[APP/microinverter_stateM.c](APP/microinverter_stateM.c) → `Microinverter_StateM_Init()`
+- **所在文件**：[APP/power_state.c](APP/power_state.c) → `Microinverter_StateM_Init()`
 
 | 源码赋值位置（代码名称） | CCS 表达式 | 设置值 | 说明 |
 | --- | --- | --- | --- |
@@ -113,11 +113,11 @@
 
 | 功率级 | 所在文件 | 目标参数代码名称 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| Boost（ePWM1） | [APP/epwm_drive.c](APP/epwm_drive.c) | `epwm1_drive_controller.Config.Duty` | `0.24f` | 直接装载的 Boost 占空比 |
-| Boost（ePWM1） | [APP/epwm_drive.c](APP/epwm_drive.c) | `epwm1_drive_controller.Config.PWMFrequencyHz` / `DeadTimeUs` | `150000.0f` / `0.2f` | 频率与死区 |
-| LLC（ePWM2） | [APP/epwm_drive.c](APP/epwm_drive.c) | `epwm2_drive_controller.Config.PWMFrequencyHz` / `DeadTimeUs` | `300000.0f` / `0.1f` | 直接装载稳态 `PWM.TBPRD`（`250`）与死区 |
-| 逆变（ePWM3/4） | [APP/inverter.c](APP/inverter.c) | `inverter_controller.Config.ModulationIndex` | `0.78f` | 直接以 `AmplitudeScale = 1.0f` 输出完整调制度 |
-| 逆变（ePWM3/4） | [APP/inverter.c](APP/inverter.c) | `inverter_controller.Config.ModulationMode` / `EPWM3DeadTimeUs` / `EPWM4DeadTimeUs` | 倍频模式 / `0.3f` / `0.3f` | 调制方式与死区 |
+| Boost（ePWM1） | [APP/dcdc_drive.c](APP/dcdc_drive.c) | `epwm1_drive_controller.Config.Duty` | `0.24f` | 直接装载的 Boost 占空比 |
+| Boost（ePWM1） | [APP/dcdc_drive.c](APP/dcdc_drive.c) | `epwm1_drive_controller.Config.PWMFrequencyHz` / `DeadTimeUs` | `150000.0f` / `0.2f` | 频率与死区 |
+| LLC（ePWM2） | [APP/dcdc_drive.c](APP/dcdc_drive.c) | `epwm2_drive_controller.Config.PWMFrequencyHz` / `DeadTimeUs` | `300000.0f` / `0.1f` | 直接装载稳态 `PWM.TBPRD`（`250`）与死区 |
+| 逆变（ePWM3/4） | [APP/inverter_drive.c](APP/inverter_drive.c) | `inverter_controller.Config.ModulationIndex` | `0.78f` | 直接以 `AmplitudeScale = 1.0f` 输出完整调制度 |
+| 逆变（ePWM3/4） | [APP/inverter_drive.c](APP/inverter_drive.c) | `inverter_controller.Config.ModulationMode` / `EPWM3DeadTimeUs` / `EPWM4DeadTimeUs` | 倍频模式 / `0.3f` / `0.3f` | 调制方式与死区 |
 
 > **安全提醒**：直接开环模式无软启动缓冲，首拍冲击电流大，**仅建议在空载/低压限流或信号级波形验证时使用**。
 
@@ -133,7 +133,7 @@
 
 ### 3.1 状态机与单电流环软启动配置
 
-- **所在文件**：[APP/microinverter_stateM.c](../APP/microinverter_stateM.c) → `Microinverter_StateM_Init()`、[APP/dcdc_control.c](../APP/dcdc_control.c) → `dcdc_control_controller`
+- **所在文件**：[APP/power_state.c](../APP/power_state.c) → `Microinverter_StateM_Init()`、[APP/dcdc_control.c](../APP/dcdc_control.c) → `dcdc_control_controller`
 
 | 代码名称 | 目标值 | 作用说明 |
 | --- | --- | --- |
@@ -221,8 +221,8 @@
 ### 3.5 闭环模式下仍需确认的底层硬件参数
 
 即使工作在闭环模式，以下底层 PWM 频率、死区与调制方式依然生效，须按实际硬件配置：
-- [APP/epwm_drive.c](APP/epwm_drive.c)：`epwm1_drive_controller.Config`（`PWMFrequencyHz`、`DeadTimeUs`）、`epwm2_drive_controller.Config`（`PWMFrequencyHz`、`DeadTimeUs`）。
-- [APP/inverter.c](APP/inverter.c)：`inverter_controller.Config`（`PWMFrequencyHz`、`EPWM3DeadTimeUs`、`EPWM4DeadTimeUs`、`ModulationMode`、`ModulationMax`、`DutyMin`、`DutyMax`）。
+- [APP/dcdc_drive.c](APP/dcdc_drive.c)：`epwm1_drive_controller.Config`（`PWMFrequencyHz`、`DeadTimeUs`）、`epwm2_drive_controller.Config`（`PWMFrequencyHz`、`DeadTimeUs`）。
+- [APP/inverter_drive.c](APP/inverter_drive.c)：`inverter_controller.Config`（`PWMFrequencyHz`、`EPWM3DeadTimeUs`、`EPWM4DeadTimeUs`、`ModulationMode`、`ModulationMax`、`DutyMin`、`DutyMax`）。
 
 ---
 

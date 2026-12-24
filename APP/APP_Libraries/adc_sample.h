@@ -1,3 +1,9 @@
+/**
+ * @file    adc_sample.h
+ * @brief   八路 ADC 同步采样通道映射、采样句柄结构体与处理接口声明。
+ * @author  dah
+ */
+
 #ifndef APP_APP_LIBRARIES_ADC_SAMPLE_H_
 #define APP_APP_LIBRARIES_ADC_SAMPLE_H_
 

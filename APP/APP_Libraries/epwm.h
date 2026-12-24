@@ -1,8 +1,7 @@
-/*
- * epwm.h
- *
- *  Created on: 2025年8月5日
- *      Author: da
+/**
+ * @file    epwm.h
+ * @brief   底层 ePWM 外设初始化、时基同步冻结与 ADC 触发接口声明。
+ * @author  dah
  */
 
 #ifndef APP_APP_LIBRARIES_EPWM_H_

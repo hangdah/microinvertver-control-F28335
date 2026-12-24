@@ -1,10 +1,11 @@
-/*
- * epwm_drive.h
- * ePWM1（Boost）和 ePWM2（LLC）共用的驱动句柄与控制接口。
+/**
+ * @file    dcdc_drive.h
+ * @brief   ePWM1（Boost）和 ePWM2（LLC）共用驱动句柄与控制接口声明。
+ * @author  dah
  */
 
-#ifndef APP_APP_LIBRARIES_EPWM_DRIVE_H_
-#define APP_APP_LIBRARIES_EPWM_DRIVE_H_
+#ifndef APP_APP_LIBRARIES_DCDC_DRIVE_H_
+#define APP_APP_LIBRARIES_DCDC_DRIVE_H_
 
 #include "DSP2833x_Device.h"
 
@@ -129,4 +130,4 @@ void EPWM2_SetDuty(float duty);
 // 提交 ePWM2 周期计数，调用方负责按允许的频率范围限幅。
 void EPWM2_SetPeriod(Uint16 period);
 
-#endif /* APP_APP_LIBRARIES_EPWM_DRIVE_H_ */
+#endif /* APP_APP_LIBRARIES_DCDC_DRIVE_H_ */

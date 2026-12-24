@@ -1,9 +1,10 @@
-/*
- * inverter.c
- * ePWM3/ePWM4 开环逆变器：配置换算、正弦表、启动管理及 50 kHz 查表步进（由 ADC SEQ2 中断调度）。
+/**
+ * @file    inverter_drive.c
+ * @brief   ePWM3/ePWM4 逆变桥初始化、正弦表生成、调制度写入与 50 kHz 开环步进。
+ * @author  dah
  */
 
-#include "inverter.h"
+#include "inverter_drive.h"
 #include "DSP2833x_Examples.h"
 #include <math.h>
 

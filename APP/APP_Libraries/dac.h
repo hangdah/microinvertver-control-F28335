@@ -1,3 +1,9 @@
+/**
+ * @file    dac.h
+ * @brief   TLV5620 外部 DAC 驱动及调试采样接口声明。
+ * @author  dah
+ */
+
 #ifndef DAC_H_
 #define DAC_H_
 

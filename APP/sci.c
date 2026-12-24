@@ -1,7 +1,7 @@
-/*
- * sci.c
- *
- * SCI-A轮询通信驱动，使用GPIO35发送、GPIO36接收。
+/**
+ * @file    sci.c
+ * @brief   SCI-A 轮询串口调试驱动（GPIO35 发送、GPIO36 接收）。
+ * @author  dah
  */
 
 #include "sci.h"
