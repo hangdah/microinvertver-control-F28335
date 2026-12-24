@@ -52,7 +52,7 @@ ADC 工作在双排序器独立运行（`SEQ_CASC = 0`）、同步采样模式�
 | **Pair 2** | `A2 = V_400` | `B2 = V_out` | 高压双电压 | SEQ2 · `CONV08` → `ADCRESULT8` / `ADCRESULT9` | **省周期关键**：逆变侧一次转换同时拿到母线前馈与输出电压反馈，零时间差；DC-DC 侧也可共用该对读 `V_400` |
 | **Pair 3** | `A3 = I_L_inv` | `B3 = I_L_out` | 逆变 LCL 双电流 | SEQ2 · `CONV09` → `ADCRESULT10` / `ADCRESULT11` | 严格同步锁存，直接做差得电容电流 `i_C = I_L_inv - I_L_out` 做有源阻尼 |
 
-在 CCS 中可查看 `adc_sample` 各物理通道的 `Raw`、`Voltage`、`FilteredVoltage` 和 `ActualValue`。引脚电压按 3.0 V / 4095 换算，一阶 IIR 系数为 0.001，各通道默认 `Gain = 1.0f`、`Offset = 0.0f`（传感器标定系数待实测填入）。原 `adc_isr()` 与 `Timer1_IRQn()` 保留但不挂载。
+在 CCS 中可查看 `adc_sample` 各物理通道的 `Raw`、`Voltage`、`FilteredVoltage` 和 `ActualValue`。引脚电压按 3.0 V / 4095 换算，一阶 IIR 系数为 0.001，各通道默认 `Gain = 1.0f`、`Offset = 0.0f`（传感器标定系数待实测填入）。原模板 `adc_isr()` 与 `Timer1_IRQn()` 已移除。
 
 ## 软件架构
 

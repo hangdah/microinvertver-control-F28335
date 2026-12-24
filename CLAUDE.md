@@ -14,13 +14,14 @@ TI C2000 (TMS320F28335) **Boost + LLC + Inverter 整机闭环控制工程**（`d
 - `ADC_SEQ2_IRQn()` 由 ePWM3 峰值 SOCB 触发 SEQ2 转换完成后进入（PIE 1.2，50 kHz），依次同步采 Pair 2（A2=`V_400`/B2=`V_out`）和 Pair 3（A3=`I_L_inv`/B3=`I_L_out`），结果位于 `ADCRESULT8`～`11`。
 - `PowerApp_Timer1_IRQn()` 由 CPU Timer1 每 5 ms 触发（INT13），调度整机状态机。
 - 默认配置为 ePWM1 150 kHz、24%、200 ns 双沿死区，ePWM2 300 kHz、50%、100 ns 双沿死区。
-- ePWM1/2 默认配置在 `APP/epwm_drive.c` 的两个静态 `EPWMDriveController` 初值中，获取接口为 `GetEPWM1DriveHandle()` / `GetEPWM2DriveHandle()`；初始占空比使用 `Config.Duty`，在线给定使用 `State.Duty`，也保留两路 `SetDuty()` 包装接口。
-- 逆变移植依据为 `inverter.md`，实现为 `APP/inverter.c` / `inverter.h`。ePWM3/4 为 50 kHz，正弦 50 Hz、1000 点、M=0.78，死区均为 0.3 μs。
-- 逆变器统一使用 `InverterController`，通过 `GetInverterHandle()` 获取当前对象。`Config` 为待应用配置，`PWM` 为计算结果及生效参数，`State` 为共享状态，`SineTable` 为查表数据。默认值集中在 `inverter.c` 的静态对象初值中；应用层说明使用中文注释。
+- ePWM1/2 默认配置在 `APP/dcdc_drive.c` 的两个静态 `EPWMDriveController` 初值中，获取接口为 `GetEPWM1DriveHandle()` / `GetEPWM2DriveHandle()`；初始占空比使用 `Config.Duty`，在线给定使用 `State.Duty`，也保留两路 `SetDuty()` 包装接口。
+- 逆变驱动实现为 `APP/inverter_drive.c` / `inverter_drive.h`。ePWM3/4 为 50 kHz，正弦 50 Hz、1000 点、M=0.78，死区均为 0.3 μs。
+- 逆变器统一使用 `InverterController`，通过 `GetInverterHandle()` 获取当前对象。`Config` 为待应用配置，`PWM` 为计算结果及生效参数，`State` 为共享状态，`SineTable` 为查表数据。默认值集中在 `inverter_drive.c` 的静态对象初值中；应用层说明使用中文注释。
 - 逆变 50 kHz 正弦查表步进通过 `Inverter_Step()` 在 `ADC_SEQ2_IRQn()` 中执行；已移除 `epwm1_isr()` 和 `Inverter_EPWM3_ISR()`，不启用任何 ePWM 中断，不启用自动启动。
 - 普通单极性模式用 ePWM4 的 `AQCSFRC.CSFA` 明确建立固定桥臂电平，零点影子装载；不能将 TBPRD+1 比较值等同于主动置高。倍频模式清除 AQ 强制。
 - `Inverter_Init(p)`、`Inverter_Disable(p)` 和 `Inverter_BackgroundTask(p)` 均显式传入句柄；ISR 使用初始化时绑定的同一对象。初始化直接使用给定配置并保持逆变关断，调用方负责保证参数有效。此逻辑不代表外部 TZ1 引脚已验证或完整三级保护已完成。
-- `boost_app.c/.h` 已更名为 `power_app.c/.h`。原模板算法保留，其句柄更名为 `EPWM1Controller` / `GetEPWM1Handle()`，定义在 `function.c`；当前主流程不使用该句柄。
+- `boost_app.c/.h` 已更名为 `power_app.c/.h`；原模板旧控制文件 `function.c/.h` 及旧中断 `adc_isr()`、`Timer1_IRQn()` 已删除。
+- 闭环控制与状态机模块：DC-DC 闭环位于 `APP/dcdc_control.c/.h`（支持 400 V 双闭环与单 Boost 电感电流环，默认关闭），逆变双闭环位于 `APP/inverter_control.c/.h`（QPR + P + 多路前馈，默认关闭），5 ms 整机五态机位于 `APP/power_state.c/.h`（`RISE_CLOSED_LOOP` 已接入单 Boost 电感电流环软启动，双闭环软启动预留）。
 
 ## 整机闭环实施约束
 
@@ -173,18 +174,18 @@ main.c
  └── power_app.h → 应用初始化、时基及中断启动接口
 
 power_app.c
- ├── power_app.h → 系统与三级功率级调度接口
- ├── epwm_drive.h → ePWM1/2 独立句柄的初始化、使能和前台调参
- ├── inverter.h → 逆变初始化与 50 kHz 步进接口，禁用自动启动和 ePWM 中断
- └── epwm.h     → 共用时基冻结与启动
+ ├── power_app.h        → 系统与三级功率级调度接口
+ ├── dcdc_drive.h       → ePWM1/2 独立句柄的初始化、使能和前台调参
+ ├── dcdc_control.h     → DC-DC 双闭环与单 Boost 电感电流环控制接口
+ ├── inverter_drive.h   → 逆变初始化、调制度写入与 50 kHz 开环步进接口
+ ├── inverter_control.h → 逆变 QPR + P + 多路前馈双闭环控制接口
+ ├── power_state.h      → 5 ms 整机五态机调度接口
+ └── epwm.h             → 共用时基冻结与启动
 
-epwm_drive.c → ePWM1/2 共用驱动，调用 EPWM1_Init() / EPWM2_Init()
-
-inverter.c → 正弦表、Inverter_EPWM3_Init() / Inverter_EPWM4_Init()
-
-adc.c / timer1.c → ADC_IRQn() / PowerApp_Timer1_IRQn()，原 Boost 中断保留但未挂载
-function.c → 保留的原控制逻辑 (PI/SMC/保护/状态机/PWM更新)，不参与当前主流程
-exit.c     → XINT1 外部中断 (未使用)
+dcdc_drive.c       → ePWM1/2 共用驱动，调用 EPWM1_Init() / EPWM2_Init()
+inverter_drive.c   → 正弦表、Inverter_EPWM3_Init() / Inverter_EPWM4_Init()
+adc.c / timer1.c   → ADC_SEQ1_IRQn() / ADC_SEQ2_IRQn() / PowerApp_Timer1_IRQn()
+exit.c             → XINT1/XINT2 外部中断 (未使用)
 ```
 
 ### 编码注意事项
