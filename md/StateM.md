@@ -20,7 +20,7 @@
 | 模式 | 执行函数 | 行为 |
 | --- | --- | --- |
 | `RISE_OPEN_LOOP`（0，默认） | `StateMRiseOpenLoop()` | 依次推进 Boost、LLC、逆变器的给定，完成后进入 `Run` |
-| `RISE_CLOSED_LOOP`（1） | `StateMRiseClosedLoop()` | 函数留空。等待结束后停在 `Rise`，三级给定保持为 0，仍可停机 |
+| `RISE_CLOSED_LOOP`（1） | `StateMRiseClosedLoop()` | 当 `dcdc_control_controller.Config.ControlMode == DCDC_MODE_CURRENT_LOOP` 时，仅解封 Boost 并按 `RampTicks[RISE_BOOST]` 将 `dcdc_control_controller.State.IRef` 线性推升至 `Config.IRefTarget` 后进入 `Run`（LLC 和逆变保持封锁）；双闭环模式仍预留，等待结束后停在 `Rise` 保持封锁 |
 | `RISE_DIRECT`（2） | `StateMRiseDirect()` | 进入 `Rise` 后直接按目标启动，不执行斜坡 |
 
 在 `Wait` 且 `State.RunEnable = 0` 时选择模式。`StateMRise()` 每拍读取 `Config.RiseMode`，启动过程中请勿切换模式。
@@ -44,6 +44,15 @@ Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定�
 
 观察 `inverter_controller.State.AmplitudeScale`，默认每 5 ms 增加 0.005，1 s 到达 1。正弦表已含调制度 0.78，倍频模式保留 0.5 偏置。`ADC_SEQ2_IRQn()` 每 20 μs 调用一次 `Inverter_Step()` 查表，1000 点对应 50 Hz。进入 Run 后继续按完整幅值更新。
 
+### 单 Boost 电流环闭环软启动时会看到什么
+
+将 `microinverter_stateM.Config.RiseMode` 设为 `RISE_CLOSED_LOOP`（1）且将 `dcdc_control_controller.Config.ControlMode` 设为 `DCDC_MODE_CURRENT_LOOP`（1）后，置位 `RunEnable = 1`：
+
+1. 等待 1.5 s（`WaitTicks = 300`）后进入 `MICRO_STATE_RISE`（`RiseStep = RISE_BOOST`）。
+2. 首拍仅解封 Boost（`ePWM1`），调用 `DCDCControl_Enable()` 将内环积分器预置为当前占空比、将 `State.IRef` 预置为当前电感电流并记录 `BoostIRefStart`；**LLC（`ePWM2`）和逆变桥（`ePWM3/4`）全程保持 OST 封锁**。
+3. 随后 1.0 s（`RampTicks[RISE_BOOST] = 200`）内，`State.Ref[0]` 从 0 升至 1，`dcdc_control_controller.State.IRef` 从 `BoostIRefStart` 线性爬升至 `Config.IRefTarget`，50 kHz `ADC_SEQ1_IRQn()` 仅运行 Boost 电感电流内环控制 `ePWM1` 占空比。
+4. 斜坡完成后直接进入 `MICRO_STATE_RUN`（`State.Ref` 为 `[1, 0, 0]`，`RiseStep` 保持 `RISE_BOOST`）。运行中可在 CCS 在线微调 `dcdc_control_controller.State.IRef`（自动限幅在 `[IRefMin, IRefMax]` 内）；Boost 上电实测前必须在输出端接入合适假负载，严禁空载恒流运行。
+
 ## 2. 手动停机、起机和重新起机
 
 在 Expressions 中修改下表的字段。**每次修改后让程序继续运行，至少经过一次 5 ms 中断，再观察结果。** 如果在同一次暂停中把 0 改回 1，状态机就看不到停机请求。
@@ -63,7 +72,7 @@ Boost 以 `epwm1_drive_controller.Config.Duty × State.Ref[0]` 为在线给定�
 | --- | --- |
 | 一直停在 `Init` | 确认已继续运行并进入 `PowerApp_Timer1_IRQn()`。如果启动时四路 OST 未全部锁存，`PowerApp_Start()` 会重新封锁并提前返回，Timer1 不会启动。 |
 | 一直停在 `Wait` | 检查 `State.RunEnable` 是否连续为 1，观察 `State.WaitTicks` 是否递增。 |
-| 一直停在 `Rise` | 检查 `Config.RiseMode`。闭环函数尚未实现。开环时观察 `State.RiseStep` 和 `State.StepTicks`。 |
+| 一直停在 `Rise` | 检查 `Config.RiseMode` 与 `dcdc_control_controller.Config.ControlMode`。双闭环软启动仍预留未实现；单电流环或开环时观察 `State.RiseStep` 和 `State.StepTicks`。 |
 | 已到 `Run`，没有 PWM 波形 | 检查四路 OST、驱动给定和逆变器的 `State.Index` 是否推进。若发生 Trip，先停机并排查故障，状态机不会在斜坡中重复清除 OST。 |
 
 ## 4. 在程序里使用状态机

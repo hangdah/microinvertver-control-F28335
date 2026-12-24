@@ -16,7 +16,7 @@
 | 模式枚举值 | 数值 | 对应调度函数 | 行为简介 | 当前工程状态 |
 | --- | :-: | --- | --- | --- |
 | `RISE_OPEN_LOOP` | `0`（默认） | `StateMRiseOpenLoop()` | 等待 → Boost 占空比斜坡 → LLC 降频斜坡 → 逆变幅值斜坡 → `Run` | 已实现，闭环默认旁路 |
-| `RISE_CLOSED_LOOP` | `1` | `StateMRiseClosedLoop()` | 预留闭环软启动入口 | **函数留空**（停在 `Rise` 保持封锁）；DC-DC 与逆变闭环模块已就绪 |
+| `RISE_CLOSED_LOOP` | `1` | `StateMRiseClosedLoop()` | 闭环软启动入口 | **单 Boost 电感电流环软启动已实现**（仅启动 Boost，LLC/逆变保持封锁）；双闭环整机软启动仍预留停在 `Rise` |
 | `RISE_DIRECT` | `2` | `StateMRiseDirect()` | 等待 → 预置满目标 → 同步校验通过后同拍解封四路 → `Run` | 已实现，闭环默认旁路 |
 
 ---
@@ -126,20 +126,22 @@
 ## 三、闭环软启动（`RISE_CLOSED_LOOP`）与闭环控制参数
 
 > [!WARNING]
-> **当前工程实现状态说明**
-> 1. [APP/microinverter_stateM.c](APP/microinverter_stateM.c) 中的 `StateMRiseClosedLoop()` **目前仍为预留空函数**。若只将 `microinverter_stateM.Config.RiseMode` 设为 `RISE_CLOSED_LOOP`（`1`），等待结束后状态机会停留在 `MICRO_STATE_RISE`，四路 ePWM 保持封锁、不会自动起机。
-> 2. 底层两个闭环控制模块——**DC-DC 双闭环**（[APP/dcdc_control.c](APP/dcdc_control.c)）和**逆变双闭环**（[APP/inverter_control.c](APP/inverter_control.c)）——均已完成编码并挂载到 50 kHz ADC 中断，默认关闭（`State.Enable = 0`）。
-> 3. 下文列出启用闭环（无论是后续完善 `StateMRiseClosedLoop()`，还是当前阶段分步单级闭环联调）所需的**全部参数清单**。
+> **当前工程实现状态与安全提醒**
+> 1. **单 Boost 电感电流环软启动（已接入状态机）**：同时设置 `microinverter_stateM.Config.RiseMode = RISE_CLOSED_LOOP`（`1`）和 `dcdc_control_controller.Config.ControlMode = DCDC_MODE_CURRENT_LOOP`（`1`）时，`StateMRiseClosedLoop()` 会**仅解封 Boost（ePWM1）**，无扰切入单电流环并按 `RampTicks[RISE_BOOST]` 将 `dcdc_control_controller.State.IRef` 从切入瞬时电流线性斜坡推升至 `Config.IRefTarget`，随后进入 `MICRO_STATE_RUN`；**LLC（ePWM2）与逆变桥（ePWM3/4）全程保持 OST 封锁**。
+> 2. **硬件假负载警告**：单 Boost 电流环模式下电压外环被旁路且后级封锁，**上电实测前必须在 Boost 输出端接好合适阻值的假负载电阻，严禁空载运行**，以免恒流充电导致母线过压。
+> 3. **双闭环整机软启动（仍预留）**：若 `dcdc_control_controller.Config.ControlMode` 保持默认 `DCDC_MODE_DUAL_LOOP`（`0`），则 `StateMRiseClosedLoop()` 保持预留停在 `MICRO_STATE_RISE`、四路保持封锁；底层的 DC-DC 双闭环与逆变双闭环模块均已就绪并挂载到 50 kHz 中断。
 
-### 3.1 状态机模式设置
+### 3.1 状态机与单电流环软启动配置
 
-- **所在文件**：[APP/microinverter_stateM.c](APP/microinverter_stateM.c) → `Microinverter_StateM_Init()` / `StateMRiseClosedLoop()`
+- **所在文件**：[APP/microinverter_stateM.c](../APP/microinverter_stateM.c) → `Microinverter_StateM_Init()`、[APP/dcdc_control.c](../APP/dcdc_control.c) → `dcdc_control_controller`
 
-| 代码名称 | 目标值 / 入口 | 说明 |
+| 代码名称 | 目标值 | 作用说明 |
 | --- | --- | --- |
-| `p->Config.RiseMode` | `RISE_CLOSED_LOOP`（`1`） | 选择闭环软启动分支 |
-| `p->Config.WaitTicks` | `300U`（按需） | 起机前连续等待拍数（5 ms/拍） |
-| `StateMRiseClosedLoop()` | 闭环软启动调度函数（待实现） | 后续在此按顺序编排 LLC 启动、`DCDCControl_Enable()` + `VRef` 斜坡、`InverterControl_Enable()` + `AmplitudeScale` 斜坡 |
+| `microinverter_stateM.Config.RiseMode` | `RISE_CLOSED_LOOP`（`1`） | 选择闭环软启动分支 |
+| `microinverter_stateM.Config.WaitTicks` | `300U`（按需） | `RunEnable = 1` 连续等待拍数（5 ms/拍，默认 1.5 s） |
+| `microinverter_stateM.Config.RampTicks[RISE_BOOST]` | `200U`（按需） | 单 Boost 电流环 `State.IRef` 软启动斜坡拍数（5 ms/拍，默认 1.0 s） |
+| `dcdc_control_controller.Config.ControlMode` | **`DCDC_MODE_CURRENT_LOOP`**（`1`） | 设为 `1` 启用单 Boost 电流环闭环软启动；设为 `0`（默认 `DCDC_MODE_DUAL_LOOP`）时状态机保持预留停在 `Rise` |
+| `dcdc_control_controller.Config.IRefTarget` | `1.0f`（占位，按需修改） | 单电流环软启动目标电感电流，单位 A（进入 `Run` 后仍可在 CCS 中在线修改 `dcdc_control_controller.State.IRef` 调流） |
 
 ### 3.2 前置必配：ADC 传感器标定参数
 
@@ -160,29 +162,31 @@
 
 > **极性核查要求**：标定 `V_out`、`I_L_inv`、`I_L_out` 时，必须确认传感器输出正方向与控制框图符号一致，且交流零点 `Offset` 实测准确。
 
-### 3.3 DC-DC 双闭环控制参数（Boost + 400 V 母线）
+### 3.3 DC-DC 闭环控制参数（双闭环 / 单 Boost 电感电流环）
 
-- **所在文件**：[APP/dcdc_control.c](APP/dcdc_control.c) → `dcdc_control_controller` 静态初值
+- **所在文件**：[APP/dcdc_control.c](../APP/dcdc_control.c) → `dcdc_control_controller` 静态初值
 - **句柄对象名**：`dcdc_control_controller`
 - **调度位置**：`ADC_SEQ1_IRQn()`（50 kHz）
 
 | 结构体字段（代码名称） | 默认值（占位） | 单位与含义 |
 | --- | --- | --- |
+| `dcdc_control_controller.Config.ControlMode` | `DCDC_MODE_DUAL_LOOP`（`0`） | 闭环模式：`0` = 400 V 电压外环 + 电流内环双闭环；`1` = `DCDC_MODE_CURRENT_LOOP` 单 Boost 电感电流环 |
 | `dcdc_control_controller.Config.ISRFrequencyHz` | `50000.0f` | SEQ1 中断频率，Hz（电流内环频率） |
-| `dcdc_control_controller.Config.VLoopDivider` | `10U` | 电压外环分频比（默认 10 分频 → 5 kHz 外环） |
-| `dcdc_control_controller.Config.VLoopKp` | `0.05f` | 400 V 电压外环比例增益，A/V（待整定） |
-| `dcdc_control_controller.Config.VLoopKi` | `1.0f` | 400 V 电压外环积分增益，A/(V·s)（待整定） |
-| `dcdc_control_controller.Config.ILoopKp` | `0.01f` | Boost 电感电流内环比例增益，1/A（待整定） |
-| `dcdc_control_controller.Config.ILoopKi` | `20.0f` | Boost 电感电流内环积分增益，1/(A·s)（待整定） |
-| `dcdc_control_controller.Config.VRefTarget` | `400.0f` | 直流母线稳态目标电压，V |
-| `dcdc_control_controller.Config.IRefMax` | `3.0f` | Boost 电感电流给定上限，A（按额定功率整定） |
-| `dcdc_control_controller.Config.IRefMin` | `0.0f` | Boost 电感电流给定下限，A |
+| `dcdc_control_controller.Config.VLoopDivider` | `10U` | 电压外环分频比（默认 10 分频 → 5 kHz 外环；单电流环模式下旁路不执行） |
+| `dcdc_control_controller.Config.VLoopKp` | `0.05f` | 400 V 电压外环比例增益，A/V（待整定；单电流环模式不使用） |
+| `dcdc_control_controller.Config.VLoopKi` | `1.0f` | 400 V 电压外环积分增益，A/(V·s)（待整定；单电流环模式不使用） |
+| `dcdc_control_controller.Config.ILoopKp` | `0.01f` | Boost 电感电流内环比例增益，1/A（待整定，两种模式共用） |
+| `dcdc_control_controller.Config.ILoopKi` | `20.0f` | Boost 电感电流内环积分增益，1/(A·s)（待整定，两种模式共用） |
+| `dcdc_control_controller.Config.VRefTarget` | `400.0f` | 双闭环直流母线稳态目标电压，V |
+| `dcdc_control_controller.Config.IRefTarget` | `1.0f` | **单电流环稳态电感电流目标**，A（待整定，闭环软启动斜坡终点） |
+| `dcdc_control_controller.Config.IRefMax` | `3.0f` | 电流给定上限，A（双闭环外环输出上限 & 单电流环 `State.IRef` 限幅上限） |
+| `dcdc_control_controller.Config.IRefMin` | `0.0f` | 电流给定下限，A（双闭环外环输出下限 & 单电流环 `State.IRef` 限幅下限） |
 | `dcdc_control_controller.Config.DutyMax` | `0.7f` | Boost 闭环占空比上限 |
 | `dcdc_control_controller.Config.DutyMin` | `0.05f` | Boost 闭环占空比下限 |
 
 **在线控制与使能接口**：
-- 切入闭环：**调用 `DCDCControl_Enable(GetDCDCControlHandle())`**（自动按当前 `I_L`、占空比与 `V_400` 无扰预置双环积分器，再置 `State.Enable = 1`）。
-- 在线目标推进：修改 `dcdc_control_controller.State.VRef`（V，软启动期间由状态机从当前母线电压推进至 `Config.VRefTarget`）。
+- 切入闭环：**调用 `DCDCControl_Enable(GetDCDCControlHandle())`**（自动锁定 `Loop.ControlMode = Config.ControlMode`：双闭环时无扰预置双环积分器与 `State.VRef = vBus`；单电流环时清零外环积分、内环预置当前占空比并将 `State.IRef` 预置为当前电感电流，最后置 `State.Enable = 1`）。
+- 在线目标推进：双闭环修改 `dcdc_control_controller.State.VRef`（V）；单电流环修改 `dcdc_control_controller.State.IRef`（A，每拍自动限幅在 `[IRefMin, IRefMax]` 内）。
 - 关闭闭环：调用 `DCDCControl_Disable(GetDCDCControlHandle())`（停机 `StateMDisableAll()` 已自动调用）。
 
 ### 3.4 逆变双闭环控制参数（QPR + P + 多路前馈）
@@ -231,6 +235,6 @@
 | Boost / LLC | `epwm1_drive_controller.State.Duty`、`epwm2_drive_controller.State.LLCTBPRD` | Boost 在线占空比、LLC 当前周期计数 |
 | 逆变开环 | `inverter_controller.State.AmplitudeScale`、`State.Index`、`State.Running` | 开环幅值缩放、查表索引与运行标志 |
 | ADC 采样 | `adc_sample.V_400`、`adc_sample.V_out`、`adc_sample.I_L_inv`、`adc_sample.I_L_out`、`adc_sample.I_L` | 核对 `Raw`、`Voltage`、`FilteredVoltage`、`ActualValue` |
-| DC-DC 闭环 | `dcdc_control_controller.State`（`Enable`、`VRef`、`VBus`、`IL`、`IRef`、`Duty`） | 观察 DC-DC 双环运行与限幅情况 |
+| DC-DC 闭环 | `dcdc_control_controller.Config.ControlMode`、`Config.IRefTarget`、`State`（`Enable`、`VRef`、`VBus`、`IL`、`IRef`、`Duty`） | 切换双闭环/单电流环并观察 DC-DC 环路运行与限幅 |
 | 逆变闭环 | `inverter_control_controller.State`（`Enable`、`AmplitudeScale`、`VRef`、`VOut`、`VBus`、`QPROut`、`IRef`、`ILoopOut`、`VInvRef`、`Modulation`） | 逐级核对逆变 QPR、前馈、P 内环与输出调制度 `m` |
 | 硬件封锁 | `EPwm1Regs.TZFLG.bit.OST` ～ `EPwm4Regs.TZFLG.bit.OST` | 确认四路硬件实际封锁状态（`1` = 封锁，`0` = 解封） |

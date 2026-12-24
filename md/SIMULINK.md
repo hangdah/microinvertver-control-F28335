@@ -156,7 +156,8 @@ P.SIM_IDEAL_ADC = 1;              % 1=物理量直通(保留IIR滤波); 0=12位�
 P.ADC_GAIN      = ones(1, 8);
 P.ADC_OFFSET    = zeros(1, 8);
 
-% 6. DC-DC 双闭环占位参数（与 dcdc_control.c 一致）
+% 6. DC-DC 闭环占位参数（与 dcdc_control.c 一致）
+P.DCDC_CTRL_MODE   = 0;           % 0=DUAL_LOOP(双闭环, 默认); 1=CURRENT_LOOP(单 Boost 电流环)
 P.F_SEQ1           = 50e3;
 P.DCDC_VLOOP_DIV   = 10;          % 5 kHz 外环
 P.DCDC_V_KP        = 0.05;
@@ -164,6 +165,7 @@ P.DCDC_V_KI        = 1.0;
 P.DCDC_I_KP        = 0.01;
 P.DCDC_I_KI        = 20.0;
 P.DCDC_VREF_TARGET = 400.0;
+P.DCDC_IREF_TARGET = 1.0;         % 单电流环稳态目标电流 (A)
 P.DCDC_IREF_MAX    = 3.0;
 P.DCDC_IREF_MIN    = 0.0;
 P.DCDC_DUTY_MAX    = 0.70;
@@ -240,18 +242,18 @@ end
   - 每拍先检查已启动级的 `Trip` 标志，若任一跳闸则撤销本次运行许可（强制 `RunEnable_eff = 0`）。
   - `StateMDisableAll` 内部子函数顺序：先置 `dcdcEn = 0`，再置 `boostRun = llcRun = invRun = 0`（三路 `OST = 1`），预置 `boostOpenDuty = 0`、`llcTbprd = P.TBPRD_LLC_START`、`invAmpScale = 0`、`ref = [0, 0, 0]`，返回 `WAIT`。
   - `RISE_OPEN_LOOP (0)`：依次执行 Boost 零占空比解封 + 斜坡至 `P.DUTY_BOOST_OPEN` → LLC 倍频解封 + 周期 `TBPRD_LLC_START → TBPRD_LLC_TARGET` → 逆变零幅值解封 + `Inv_AmpScale` 斜坡 `0 → 1` → `RUN`。全程 `dcdcEn = 0`。
-  - `RISE_CLOSED_LOOP (1)`：与当前 DSP 一致预留为空（停在 `RISE`）；若需仿真闭环软启动，可在此分支推进 `dcdcEn = 1` 与 `dcdcVref` 斜坡至 `P.DCDC_VREF_TARGET`。
+  - `RISE_CLOSED_LOOP (1)`：与当前 DSP 一致 —— 当 `P.DCDC_CTRL_MODE == 1`（单 Boost 电流环）时，首拍仅解封 Boost 并置 `dcdcEn = 1`，按 `P.SM_RAMP_TICKS(1)` 线性斜坡 `dcdcIRef` 至 `P.DCDC_IREF_TARGET` 后进入 `RUN`（LLC 与逆变保持封锁）；当 `P.DCDC_CTRL_MODE == 0`（双闭环）时保持预留停在 `RISE`。
   - `RISE_DIRECT (2)`：首拍预置目标值，次拍同时解封三路并设 `invAmpScale = 1` 进入 `RUN`。
 
 ---
 
 ### 模块 4：`DCDC_Control`（`SampleTime = [20e-6, 2e-6]`）
-- **输入**：`I_L_Inst, V_400_Inst, DCDC_Enable, DCDC_VRef, Boost_OpenDuty` + 参数 `P`
+- **输入**：`I_L_Inst, V_400_Inst, DCDC_Enable, DCDC_VRef, DCDC_IRef_Cmd, Boost_OpenDuty` + 参数 `P`
 - **输出**：`Boost_DutyCmd, IRef, VBus_Avg, Duty_Closed`
-- **核心代码**（严格对齐 [dcdc_control.c](APP/dcdc_control.c)，无内部斜坡）：
+- **核心代码**（严格对齐 [dcdc_control.c](../APP/dcdc_control.c)，支持双闭环与单 Boost 电感电流环）：
 ```matlab
 function [Boost_DutyCmd, IRef, VBus_Avg, Duty_Closed] = DCDC_Control( ...
-    I_L_Inst, V_400_Inst, DCDC_Enable, DCDC_VRef, Boost_OpenDuty, P)
+    I_L_Inst, V_400_Inst, DCDC_Enable, DCDC_VRef, DCDC_IRef_Cmd, Boost_OpenDuty, P)
 persistent prevEn vInt iInt vCnt vSum vBusAvg iRef dutyClosed
 if isempty(prevEn)
     prevEn     = 0;
@@ -277,30 +279,41 @@ if DCDC_Enable < 0.5
     return;
 end
 
-% 上升沿无扰切换：预置外环/内环积分器（对应 DCDCControl_Enable）
+% 上升沿无扰切换：按模式预置积分器与电流给定（对应 DCDCControl_Enable）
 if prevEn == 0
-    vInt       = min(max(I_L_Inst, P.DCDC_IREF_MIN), P.DCDC_IREF_MAX);
     iInt       = min(max(Boost_OpenDuty, P.DCDC_DUTY_MIN), P.DCDC_DUTY_MAX);
+    if P.DCDC_CTRL_MODE == 0
+        vInt   = min(max(I_L_Inst, P.DCDC_IREF_MIN), P.DCDC_IREF_MAX);
+        iRef   = vInt;
+    else
+        vInt   = 0.0;
+        iRef   = min(max(I_L_Inst, P.DCDC_IREF_MIN), P.DCDC_IREF_MAX);
+    end
     vCnt       = 0;
     vSum       = 0.0;
     vBusAvg    = V_400_Inst;
-    iRef       = vInt;
     dutyClosed = iInt;
     prevEn     = 1;
 end
 
-% 外环 10 分频累加平均（5 kHz）
-vSum = vSum + V_400_Inst;
-vCnt = vCnt + 1;
-if vCnt >= P.DCDC_VLOOP_DIV
-    vCnt    = 0;
-    vBusAvg = vSum / P.DCDC_VLOOP_DIV;
-    vSum    = 0.0;
-    [iRef, vInt] = dcdc_pi_step(vInt, DCDC_VRef - vBusAvg, ...
-        P.DCDC_V_KP, vKiTs, P.DCDC_IREF_MIN, P.DCDC_IREF_MAX);
+if P.DCDC_CTRL_MODE == 0
+    % 双闭环：外环 10 分频累加平均（5 kHz）
+    vSum = vSum + V_400_Inst;
+    vCnt = vCnt + 1;
+    if vCnt >= P.DCDC_VLOOP_DIV
+        vCnt    = 0;
+        vBusAvg = vSum / P.DCDC_VLOOP_DIV;
+        vSum    = 0.0;
+        [iRef, vInt] = dcdc_pi_step(vInt, DCDC_VRef - vBusAvg, ...
+            P.DCDC_V_KP, vKiTs, P.DCDC_IREF_MIN, P.DCDC_IREF_MAX);
+    end
+else
+    % 单 Boost 电感电流环：旁路电压外环，直接限幅跟踪在线电流给定
+    vBusAvg = V_400_Inst;
+    iRef    = min(max(DCDC_IRef_Cmd, P.DCDC_IREF_MIN), P.DCDC_IREF_MAX);
 end
 
-% 内环每拍执行（50 kHz）
+% 电流内环每拍执行（50 kHz）
 [dutyClosed, iInt] = dcdc_pi_step(iInt, iRef - I_L_Inst, ...
     P.DCDC_I_KP, iKiTs, P.DCDC_DUTY_MIN, P.DCDC_DUTY_MAX);
 

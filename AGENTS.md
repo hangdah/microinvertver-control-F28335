@@ -4,7 +4,7 @@
 
 - 默认使用中文交流。目标是将本工程改造为 TMS320F28335 的 **Boost + LLC + Inverter 整机闭环控制工程**，目标和待确认信息见 `README.md`。
 - 当前主流程为初始化和中断框架。四路 ePWM 时基运行，OST 封锁全部功率输出，不启用任何 ePWM 中断（PIE Group 3 未使用），关闭逆变器自动启动，前台任务留空。
-- 当前挂载 `ADC_SEQ1_IRQn()`（ePWM1 零点每 3 周期 SOCA 触发 SEQ1，50 kHz）、`ADC_SEQ2_IRQn()`（ePWM3 峰值 SOCB 触发 SEQ2，50 kHz）和 `PowerApp_Timer1_IRQn()`（5 ms）。SEQ1 中断已挂载 DC-DC 双闭环模块（`dcdc_control.c/.h`，400 V 电压外环 + Boost 电感电流内环），但默认关闭且尚未接入闭环软启动；其余级闭环和完整软件保护尚未接入。整机联调和完整三级保护尚未完成，不能把代码构建描述为硬件验证。
+- 当前挂载 `ADC_SEQ1_IRQn()`（ePWM1 零点每 3 周期 SOCA 触发 SEQ1，50 kHz）、`ADC_SEQ2_IRQn()`（ePWM3 峰值 SOCB 触发 SEQ2，50 kHz）和 `PowerApp_Timer1_IRQn()`（5 ms）。SEQ1 中断已挂载 DC-DC 闭环模块（`dcdc_control.c/.h`，支持 400 V 电压外环 + Boost 电流内环双闭环及单 Boost 电感电流环，默认关闭；`RISE_CLOSED_LOOP` 已接入单电流环软启动，双闭环软启动预留）；SEQ2 中断已挂载逆变双闭环模块（`inverter_control.c/.h`，QPR + P + 多路前馈，默认关闭，未使能时沿用原开环查表）；完整三级联调与软件保护尚未接入。整机联调和完整三级保护尚未完成，不能把代码构建描述为硬件验证。
 - 当前 `.project` 名称为 `dah_microinverter_version1`。`dah_boost_template` 是原模板名称，旧构建产物和配置中可能仍有残留。
 
 ## 整机闭环改造规则

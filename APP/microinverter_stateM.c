@@ -55,7 +55,7 @@ void Microinverter_StateM_Init(MicroinverterStateMController *p)
 
     // 此时中断尚未开放，清除上次调试留下的给定和计数。
     memset(p, 0, sizeof(*p));
-    p->Config.RiseMode = RISE_OPEN_LOOP;           // RISE_CLOSED_LOOP 预留闭环，RISE_DIRECT 跳过斜坡
+    p->Config.RiseMode = RISE_OPEN_LOOP;           // RISE_CLOSED_LOOP 支持单电流环软启动（双闭环预留），RISE_DIRECT 跳过斜坡
     p->Config.WaitTicks = 300U;                     // 连续等待 1.5 s
     p->Config.RampTicks[RISE_BOOST] = 200U;         // Boost 软启动 1 s
     p->Config.RampTicks[RISE_LLC] = 100U;           // LLC 软启动 0.5 s
@@ -154,6 +154,7 @@ static void StateMDisableAll(MicroinverterStateMController *p)
     {
         p->State.Ref[i] = 0.0f;
     }
+    p->State.BoostIRefStart = 0.0f;
 }
 
 /**
@@ -282,14 +283,53 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 预留闭环软启动入口，当前保持在 Rise。
- * @param[in] p 整机句柄，暂未使用。
+ * @brief 闭环软启动：单 Boost 电感电流环模式下仅解封 Boost 并斜坡推升 State.IRef 至目标电流后进 Run；双闭环仍预留。
+ * @param[in,out] p 整机句柄，在单电流环模式下推进 Boost 启动进度、起始电流及目标状态。
  * @return 无。
  */
+#pragma CODE_SECTION(StateMRiseClosedLoop, ".TI.ramfunc")
 static void StateMRiseClosedLoop(MicroinverterStateMController *p)
 {
-    // 闭环软启动待实现，暂时停留在 Rise。
-    (void)p;
+    DCDCControlController *dcdc = GetDCDCControlHandle();
+    Uint16 rampTicks;
+    Uint16 ticks;
+
+    // 双闭环整机软启动尚未确定，保持预留停留在 Rise，不解封任何功率输出。
+    if (dcdc->Config.ControlMode != DCDC_MODE_CURRENT_LOOP)
+    {
+        return;
+    }
+
+    // 首拍以零占空比解封 Boost 并无扰切入单电流环，LLC 与逆变桥保持 OST 封锁。
+    if (GetEPWM1DriveHandle()->State.Running == 0U)
+    {
+        EPWMDrive_Start(GetEPWM1DriveHandle());
+        DCDCControl_Enable(dcdc);
+        p->State.BoostIRefStart = dcdc->State.IRef;
+        return;
+    }
+
+    rampTicks = p->Config.RampTicks[RISE_BOOST];
+    ticks = ++p->State.StepTicks;
+
+    if (ticks < rampTicks)
+    {
+        p->State.Ref[RISE_BOOST] = (float)ticks * p->Config.RampStep[RISE_BOOST];
+    }
+    else
+    {
+        p->State.Ref[RISE_BOOST] = 1.0f;
+    }
+
+    // 从切入瞬时电流线性斜坡推升至 Config.IRefTarget（内环步进内执行 [IRefMin, IRefMax] 限幅）。
+    dcdc->State.IRef = p->State.BoostIRefStart
+                     + (dcdc->Config.IRefTarget - p->State.BoostIRefStart) * p->State.Ref[RISE_BOOST];
+
+    if (ticks >= rampTicks)
+    {
+        p->State.StepTicks = 0U;
+        p->State.StateM = MICRO_STATE_RUN;
+    }
 }
 
 /**

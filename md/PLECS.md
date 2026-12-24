@@ -120,13 +120,14 @@ SIM_IDEAL_ADC = 1;     % 1=直通物理量(仅仿真IIR滤波); 0=开启12位量
 ADC_GAIN   = [1, 1, 1, 1, 1, 1, 1, 1];
 ADC_OFFSET = [0, 0, 0, 0, 0, 0, 0, 0];
 
-% ===== 3. DC-DC 双闭环占位参数（与 dcdc_control.c 一致）=====
-F_SEQ1      = 50e3;    DCDC_VLOOP_DIV = 10;
-DCDC_V_KP   = 0.05;    DCDC_V_KI      = 1.0;
-DCDC_I_KP   = 0.01;    DCDC_I_KI      = 20.0;
-DCDC_VREF_TARGET = 400.0;
-DCDC_IREF_MAX = 3.0;   DCDC_IREF_MIN  = 0.0;
-DCDC_DUTY_MAX = 0.70;  DCDC_DUTY_MIN  = 0.05;
+% ===== 3. DC-DC 闭环占位参数（与 dcdc_control.c 一致）=====
+DCDC_CTRL_MODE   = 0;   % 0=DCDC_MODE_DUAL_LOOP(双闭环, 默认), 1=DCDC_MODE_CURRENT_LOOP(单 Boost 电流环)
+F_SEQ1           = 50e3;    DCDC_VLOOP_DIV = 10;
+DCDC_V_KP        = 0.05;    DCDC_V_KI      = 1.0;
+DCDC_I_KP        = 0.01;    DCDC_I_KI      = 20.0;
+DCDC_VREF_TARGET = 400.0;   DCDC_IREF_TARGET = 1.0;
+DCDC_IREF_MAX    = 3.0;     DCDC_IREF_MIN  = 0.0;
+DCDC_DUTY_MAX    = 0.70;    DCDC_DUTY_MIN  = 0.05;
 
 % ===== 4. 状态机参数（支持快速仿真缩放）=====
 SM_RISE_MODE = 0;      % 0=RISE_OPEN_LOOP, 1=RISE_CLOSED_LOOP, 2=RISE_DIRECT
@@ -192,28 +193,29 @@ end
     - `WAIT (1)`：`RunEnable == 0` 时清 `WaitTicks`；连续有效满 `SM_WAIT_TICKS` 拍后切入 `RISE (2)`。
     - `RISE (2)`：
       - `SM_RISE_MODE == 0 (RISE_OPEN_LOOP)`：完全照搬 `StateMRiseOpenLoop()` —— 首拍解封 Boost（`Boost_OST=0, Duty=0`）→ 爬升 `DUTY_BOOST_OPEN * Ref0` → 满量程后解封 LLC（`LLC_OST=0, TBPRD=125`）→ 爬升 `TBPRD = 125 + round(125 * Ref1)` → 满量程后解封 Inverter（`Inv_OST=0, AmpScale=0`）→ 爬升 `AmpScale = Ref2` → 进入 `RUN (3)`。整个过程 `DCDC_Enable` 恒为 `0`。
-      - `SM_RISE_MODE == 1 (RISE_CLOSED_LOOP)`：当前 DSP 工程预留为空（保持封锁停在 `RISE`）；**若用户要求在仿真中验证闭环软启动**，可在此分支内实现：先启动 LLC → 使能 `DCDC_Enable = 1` 并按 `Ref` 斜坡推进 `DCDC_VRef` 至 `400 V` → 再启动逆变器，无需修改其他模块。
+      - `SM_RISE_MODE == 1 (RISE_CLOSED_LOOP)`：与当前 DSP 一致 —— 当 `DCDC_CTRL_MODE == 1`（单 Boost 电流环）时，首拍仅解封 Boost（`Boost_OST=0`）并置 `DCDC_Enable=1`，随后在 `SM_RAMP_TICKS(1)` 拍内将 `DCDC_IRef` 从切入瞬时电流线性斜坡推升至 `DCDC_IREF_TARGET` 后直接进入 `RUN (3)`（LLC 与逆变全程保持封锁）；当 `DCDC_CTRL_MODE == 0`（双闭环）时保持预留停在 `RISE`。
       - `SM_RISE_MODE == 2 (RISE_DIRECT)`：首拍预置 `Boost_OpenDuty = 0.24`、`LLC_TBPRD = 250`，次拍同时解封三路并设 `Inv_AmpScale = 1.0` 进入 `RUN (3)`，`DCDC_Enable` 恒为 `0`。
     - `RUN (3)`：`RunEnable == 0` 时执行 `StateMDisableAll` 返回 `WAIT (1)`。
     - `ERR (4)`：预留空状态。
 
 ---
 
-### 模块 4：`DCDC_Control`（SEQ1 中断双闭环控制器）
+### 模块 4：`DCDC_Control`（SEQ1 中断双闭环 / 单电流环控制器）
 - **Setup**：
-  - `Inputs = 5`：`[I_L_Inst, V_400_Inst, DCDC_Enable, DCDC_VRef, Boost_OpenDuty]`
+  - `Inputs = 6`：`[I_L_Inst, V_400_Inst, DCDC_Enable, DCDC_VRef, DCDC_IRef_Cmd, Boost_OpenDuty]`
   - `Outputs = 4`：`[Boost_DutyCmd, IRef, VBus_Avg, Duty_Closed]`
   - `Discrete states = 8`：`[PrevEnable, VLoop_Int, ILoop_Int, VLoopCount, VBusSum, VBus_Avg, IRef, Duty_Closed]`
   - `Sample time = [20e-6, 2e-6]`，`Direct feedthrough = 1`。
-- **Parameters**：`F_SEQ1, DCDC_VLOOP_DIV, DCDC_V_KP, DCDC_V_KI, DCDC_I_KP, DCDC_I_KI, DCDC_IREF_MAX, DCDC_IREF_MIN, DCDC_DUTY_MAX, DCDC_DUTY_MIN`。
-- **核心逻辑**（与 [dcdc_control.c](APP/dcdc_control.c) 完全一致，注意**不含内部斜坡**，`VRef` 直接取输入 `DCDC_VRef`）：
+- **Parameters**：`DCDC_CTRL_MODE, F_SEQ1, DCDC_VLOOP_DIV, DCDC_V_KP, DCDC_V_KI, DCDC_I_KP, DCDC_I_KI, DCDC_IREF_MAX, DCDC_IREF_MIN, DCDC_DUTY_MAX, DCDC_DUTY_MIN`。
+- **核心逻辑**（与 [dcdc_control.c](../APP/dcdc_control.c) 完全一致，支持 `DCDC_CTRL_MODE = 0` 双闭环与 `1` 单 Boost 电流环）：
   ```c
   // 伪代码（在 Output/Update 中运行，系数在 Code declarations / Start 中预计算）
-  double iL     = Input(0);
-  double v400   = Input(1);
-  int    enable = (Input(2) > 0.5) ? 1 : 0;
-  double vRef   = Input(3);
-  double openD  = Input(4);
+  double iL       = Input(0);
+  double v400     = Input(1);
+  int    enable   = (Input(2) > 0.5) ? 1 : 0;
+  double vRef     = Input(3);
+  double iRefCmd  = Input(4);
+  double openD    = Input(5);
 
   if (!enable) {
       // 未使能闭环：直接透传状态机开环占空比，不干涉开环/直接启动
@@ -224,18 +226,21 @@ end
       // Update 中清 PrevEnable = 0
   } else {
       // 上升沿检测（PrevEnable == 0 -> 1）：无扰切换预置积分器（对应 DCDCControl_Enable）
-      // VLoop_Int = clamp(iL, IRefMin, IRefMax);
       // ILoop_Int = clamp(openD, DutyMin, DutyMax);
-      // VLoopCount = 0; VBusSum = 0; VBus_Avg = v400; IRef = VLoop_Int; Duty_Closed = ILoop_Int;
+      // if (DCDC_CTRL_MODE == 0) { VLoop_Int = clamp(iL, IRefMin, IRefMax); IRef = VLoop_Int; }
+      // else                     { VLoop_Int = 0.0; IRef = clamp(iL, IRefMin, IRefMax); }
+      // VLoopCount = 0; VBusSum = 0; VBus_Avg = v400; Duty_Closed = ILoop_Int;
 
-      // 累加 V_400 瞬时值，每 VLoopDivider(10) 拍执行一次 5 kHz 电压外环
-      // VBusSum += v400;
-      // if (++VLoopCount >= div) {
-      //     VLoopCount = 0;
-      //     VBus_Avg = VBusSum / div;
-      //     VBusSum = 0.0;
-      //     IRef = DCDCPI_Step(&VLoop_Int, vRef - VBus_Avg, V_Kp, V_KiTs, IRefMin, IRefMax);
-      // }
+      // if (DCDC_CTRL_MODE == 0): 双闭环，每 VLoopDivider(10) 拍执行 5 kHz 电压外环
+      //     VBusSum += v400;
+      //     if (++VLoopCount >= div) {
+      //         VLoopCount = 0; VBus_Avg = VBusSum / div; VBusSum = 0.0;
+      //         IRef = DCDCPI_Step(&VLoop_Int, vRef - VBus_Avg, V_Kp, V_KiTs, IRefMin, IRefMax);
+      //     }
+      // else: 单电流环，旁路电压外环，更新 VBus_Avg = v400，并对 iRefCmd 限幅
+      //     VBus_Avg = v400;
+      //     IRef = clamp(iRefCmd, IRefMin, IRefMax);
+      //
       // 每拍 50 kHz 执行电流内环
       // Duty_Closed = DCDCPI_Step(&ILoop_Int, IRef - iL, I_Kp, I_KiTs, DutyMin, DutyMax);
       // Output(0) = Duty_Closed;

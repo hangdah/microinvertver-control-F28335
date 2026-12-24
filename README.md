@@ -24,7 +24,7 @@ Wait  等待 RunEnable = 1 连续保持 1.5 s
   ↓
 Rise  按 Config.RiseMode 选择启动方式
   ├─ RISE_OPEN_LOOP    开环（默认）→ Boost 1 s → LLC 0.5 s → Inverter 1 s → Run
-  ├─ RISE_CLOSED_LOOP  闭环（预留）→ 保持封锁，停在 Rise
+  ├─ RISE_CLOSED_LOOP  闭环 → 单 Boost 电流环模式时仅解封 Boost 并斜坡 IRef 至目标后进 Run（LLC/逆变封锁）；双闭环仍预留
   └─ RISE_DIRECT       直接启动 → 预置目标 → 同步检查通过后解封四路 → Run
 
 Run   三级保持运行目标
@@ -37,7 +37,7 @@ Err   故障状态预留，尚未接入
 
 | 中断入口 | 触发与周期 | 当前操作 |
 | --- | --- | --- |
-| `ADC_SEQ1_IRQn()` | ePWM1 零点每 3 周期 SOCA（`SOCAPRD = ET_3RD`）→ SEQ1 → PIE 1.1，50 kHz | 读取 Pair 0/1（`V_in`、`I_in`、`V_75`、`I_L`）原始码、换算引脚电压、滤波并计算实际值；闭环使能时执行 DC-DC 双环（5 kHz `V_400` 外环 + 50 kHz `I_L` 内环）并更新 ePWM1 占空比；复位 SEQ1、清标志、应答 PIE |
+| `ADC_SEQ1_IRQn()` | ePWM1 零点每 3 周期 SOCA（`SOCAPRD = ET_3RD`）→ SEQ1 → PIE 1.1，50 kHz | 读取 Pair 0/1（`V_in`、`I_in`、`V_75`、`I_L`）原始码、换算引脚电压、滤波并计算实际值；闭环使能时按模式执行 DC-DC 双闭环（5 kHz `V_400` 外环 + 50 kHz `I_L` 内环）或单 Boost 电感电流环（50 kHz `I_L` 内环）并更新 ePWM1 占空比；复位 SEQ1、清标志、应答 PIE |
 | `ADC_SEQ2_IRQn()` | ePWM3 峰值 SOCB → SEQ2 → PIE 1.2，50 kHz | 读取 Pair 2/3（`V_400`、`V_out`、`I_L_inv`、`I_L_out`）原始码并换算滤波；逆变闭环使能时执行 50 kHz QPR 电压外环 + 电流/电压/母线前馈 + P 电流内环并更新 ePWM3/4（默认关闭），未使能时沿用 `Inverter_Step()` 逐点查表更新并检测逆变桥 OST；复位 SEQ2、清标志、应答 PIE |
 | `PowerApp_Timer1_IRQn()` | CPU Timer1 → INT13，5 ms | 调度整机状态机、清除 Timer1 标志，检查已启动级的 OST，尚未接入采样保护 |
 
@@ -60,7 +60,7 @@ ADC 工作在双排序器独立运行（`SEQ_CASC = 0`）、同步采样模式�
 main.c                       程序入口
 └─ APP/power_app.c           系统初始化、时基和中断启动、后台任务
    ├─ APP/epwm_drive.c       ePWM1/2 共用驱动，分别管理 Boost 和 LLC
-   ├─ APP/dcdc_control.c     DC-DC 双闭环控制（400 V 电压外环 + Boost 电感电流内环，默认关闭，由 ADC SEQ1 中断调度）
+   ├─ APP/dcdc_control.c     DC-DC 闭环控制（支持 400 V 电压外环 + Boost 电流内环双闭环及单 Boost 电流环，默认关闭，由 ADC SEQ1 中断调度）
    ├─ APP/inverter.c         ePWM3/4 初始化、正弦表生成、调制度写入及 50 kHz 查表步进（由 ADC SEQ2 中断调度）
    ├─ APP/inverter_control.c 逆变双闭环控制（50 Hz 离网 QPR 电压外环 + 多路前馈 + P 电流内环，默认关闭，由 ADC SEQ2 中断调度）
    ├─ APP/microinverter_stateM.c  整机五态调度、软启动模式选择和正常停机，Err 留空
@@ -118,7 +118,7 @@ ePWM3/ePWM4 使用相同的 `TBPRD` 和 TBCLK 分频。同步后，ePWM3 从零�
 | 整机状态机 | `microinverter_stateM` | [MicroinverterStateMController](APP/APP_Libraries/microinverter_stateM.h) | [GetMicroinverterStateMHandle()](APP/microinverter_stateM.c) |
 | Boost · ePWM1 | `epwm1_drive_controller` | [EPWMDriveController](APP/APP_Libraries/epwm_drive.h) | [GetEPWM1DriveHandle()](APP/epwm_drive.c) |
 | LLC · ePWM2 | `epwm2_drive_controller` | [EPWMDriveController](APP/APP_Libraries/epwm_drive.h) | [GetEPWM2DriveHandle()](APP/epwm_drive.c) |
-| DC-DC 双闭环 | `dcdc_control_controller` | [DCDCControlController](APP/APP_Libraries/dcdc_control.h) | [GetDCDCControlHandle()](APP/dcdc_control.c) |
+| DC-DC 闭环 | `dcdc_control_controller` | [DCDCControlController](APP/APP_Libraries/dcdc_control.h) | [GetDCDCControlHandle()](APP/dcdc_control.c) |
 | 逆变桥 · ePWM3/4 | `inverter_controller` | [InverterController](APP/APP_Libraries/inverter.h) | [GetInverterHandle()](APP/inverter.c) |
 | 逆变双闭环 | `inverter_control_controller` | [InverterControlController](APP/APP_Libraries/inverter_control.h) | [GetInverterControlHandle()](APP/inverter_control.c) |
 | ADC 采样 | `adc_sample` | [ADCSample](APP/APP_Libraries/adc_sample.h) | [GetADCSampleHandle()](APP/adc_sample.c) |
@@ -135,12 +135,12 @@ PowerApp_Timer1_IRQn()  每 5 ms
    ├─ Boost     → epwm1_drive_controller       启停、开环调占空比
    ├─ LLC       → epwm2_drive_controller       启停、调周期
    ├─ Inverter  → inverter_controller          启停、调幅值
-   ├─ DC-DC 环  → dcdc_control_controller      停机时调用 DCDCControl_Disable() 联动关闭闭环
+   ├─ DC-DC 环  → dcdc_control_controller      单电流环闭环软启动时使能并推进 IRef 斜坡；停机时联动 DCDCControl_Disable()
    └─ 逆变环    → inverter_control_controller  停机时调用 InverterControl_Disable() 联动关闭闭环
 
 ADC_SEQ1_IRQn()  50 kHz（ePWM1 零点每 3 周期 SOCA）
 ├─ adc_sample               更新 Pair 0/1（V_in、I_in、V_75、I_L）：读取原始码 → 换算引脚电压 → 更新滤波值 → 线性换算实际值
-└─ dcdc_control_controller  State.Enable 为 1 时执行 10 分频 V_400 电压外环（5 kHz）和每拍 I_L 电流内环（50 kHz），经 EPWM1_SetDuty() 更新 ePWM1
+└─ dcdc_control_controller  State.Enable 为 1 时按 Loop.ControlMode 执行双闭环（5 kHz V_400 外环 + 50 kHz I_L 内环）或单电流环（50 kHz I_L 内环），经 EPWM1_SetDuty() 更新 ePWM1
 
 ADC_SEQ2_IRQn()  50 kHz（ePWM3 峰值 SOCB）
 ├─ adc_sample                   更新 Pair 2/3（V_400、V_out、I_L_inv、I_L_out）：读取原始码 → 换算引脚电压 → 更新滤波值 → 线性换算实际值
@@ -148,7 +148,7 @@ ADC_SEQ2_IRQn()  50 kHz（ePWM3 峰值 SOCB）
 └─ inverter_controller          State.Enable 为 0 时逆变器启动后经 Inverter_Step() 读取幅值和正弦表，推进索引，更新 ePWM3/4 并检测逆变桥 OST
 ```
 
-Timer1 和 ADC SEQ2 中断访问同一个 `inverter_controller`，全工程不启用 ePWM 中断。`inverter_handle` 是指向它的指针。`dcdc_control_controller` 和 `inverter_control_controller` 默认关闭（`State.Enable = 0`），开环软启动与直接启动期间不改写 PWM；闭环软启动入口 `RISE_CLOSED_LOOP`、传感器标定系数与各环路参数整定尚未完成，状态机保护判断也尚未接入 ADC 数据。
+Timer1 和 ADC SEQ2 中断访问同一个 `inverter_controller`，全工程不启用 ePWM 中断。`inverter_handle` 是指向它的指针。`dcdc_control_controller` 和 `inverter_control_controller` 默认关闭（`State.Enable = 0`），开环软启动与直接启动期间不改写 PWM；`RISE_CLOSED_LOOP` 已支持单 Boost 电感电流环软启动（LLC/逆变保持封锁），双闭环整机软启动、传感器标定系数与各环路参数整定尚未完成，状态机保护判断也尚未接入 ADC 数据。
 
 ### 常用字段与 CCS 观察点
 
@@ -171,8 +171,8 @@ Timer1 和 ADC SEQ2 中断访问同一个 `inverter_controller`，全工程不�
 | 逆变器 | `Config.ModulationIndex`、`State.AmplitudeScale` | 前者用于生成正弦表，后者由状态机调节，供 SEQ2 中断中的 `Inverter_Step()` 缩放幅值 |
 | 逆变器 | `State.Index`、`SineTable` | 当前查表索引和 1000 点正弦表，有效下标为 0～999 |
 | 三级共用 | `State.Initialized`、`State.Running` | 分别表示初始化完成和软件运行标志。检查硬件封锁还需查看对应 ePWM 的 `TZFLG.bit.OST` |
-| DC-DC 双闭环 | `State.Enable`、`State.VRef`、`State.VBus` | 闭环使能标志、在线母线电压给定（软启动由状态机推进至 `Config.VRefTarget`）、外环分频周期内平均的 `V_400` 反馈（由瞬时引脚电压按通道 `Gain`/`Offset` 换算，不使用 8 Hz 滤波的 `ActualValue`） |
-| DC-DC 双闭环 | `State.IRef`、`State.IL`、`State.Duty` | 外环输出的 Boost 电感电流给定、本拍 `I_L` 瞬时反馈、内环输出的 ePWM1 占空比（当前 PI 参数与限幅均为占位值，待整定） |
+| DC-DC 闭环 | `Config.ControlMode`、`Config.IRefTarget`、`State.Enable` | 闭环模式（`0=DCDC_MODE_DUAL_LOOP` 双闭环，`1=DCDC_MODE_CURRENT_LOOP` 单电流环）、单电流环目标电流、闭环使能标志 |
+| DC-DC 闭环 | `State.VRef`、`State.VBus`、`State.IRef`、`State.IL`、`State.Duty` | 双闭环在线母线给定与 5 kHz 平均 `V_400`；双闭环为外环电流给定、单电流环为在线限幅电流给定；本拍 `I_L` 瞬时反馈及内环输出占空比（PI 与限幅为占位值，待整定） |
 | 逆变双闭环 | `State.Enable`、`State.AmplitudeScale`、`State.VRef` | 闭环使能标志、参考正弦幅值比例（0～1）、本拍 50 Hz 正弦电压瞬时参考（默认目标峰值 311.127 V，对应 220 Vrms） |
 | 逆变双闭环 | `State.QPROut`、`State.IRef`、`State.Modulation` | QPR 电压外环输出、叠加 `I_L_out` 前馈后的电感电流给定、叠加 `V_out` 并除以 `V_400` 限幅后的归一化调制度 `m`（当前增益与限幅均为占位值，待整定） |
 

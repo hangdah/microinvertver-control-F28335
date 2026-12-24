@@ -80,7 +80,7 @@ void ADC_Init(void)
 }
 
 /**
- * @brief SEQ1 中断（ePWM1 零点 SOCA，SOCAPRD = ET_3RD，50 kHz），更新 Pair 0/1 采样数据，按闭环使能执行 DC-DC 双环并更新 ePWM1 比较值。
+ * @brief SEQ1 中断（ePWM1 零点 SOCA，SOCAPRD = ET_3RD，50 kHz），更新 Pair 0/1 采样数据，按闭环使能与生效模式执行 DC-DC 双闭环或单电流环并更新 ePWM1 比较值。
  * @return 无。
  */
 #pragma CODE_SECTION(ADC_SEQ1_IRQn, ".TI.ramfunc")
@@ -91,7 +91,7 @@ interrupt void ADC_SEQ1_IRQn(void)
     // 1. 读取 SEQ1 四路结果（V_in、I_in、V_75、I_L），换算引脚电压、滤波并计算实际值。
     ADCSample_ProcessSeq1(p);
 
-    // 2. DC-DC 快速控制环计算：电压外环分频执行，电流内环每拍执行；未使能闭环时直接返回。
+    // 2. DC-DC 快速控制环计算：双闭环时外环分频、内环每拍执行；单电流环时旁路外环；未使能时直接返回。
     DCDCControl_Step(GetDCDCControlHandle(), p);
 
     // 3. 更新 DC-DC PWM 比较值：仅闭环使能时写 ePWM1，开环/直接启动期间由状态机管理占空比。
