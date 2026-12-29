@@ -18,9 +18,9 @@
 Timer1 每 5 ms 调度一次 [Microinverter_StateM()](APP/power_state.c)。三种启动模式都经过 `Rise`。
 
 ```text
-Init  上电初始化，封锁四路 ePWM
+Init  上电初始化，封锁四路 ePWM，延时 100 ms 后执行 20 ms 零偏自校准（1000 拍）并校验零点窗口
   ↓
-Wait  等待 RunEnable = 1 连续保持 1.5 s
+Wait  等待 RunEnable = 1 连续保持 1.5 s（停机时置 adc_zero_calib.State.CalibRequest = 1 可手动重校）
   ↓
 Rise  按 Config.RiseMode 选择启动方式
   ├─ RISE_OPEN_LOOP    开环 → Boost 1 s → LLC 0.5 s → Inverter 1 s → Run
@@ -52,7 +52,7 @@ ADC 工作在双排序器独立运行（`SEQ_CASC = 0`）、同步采样模式�
 | **Pair 2** | `A2 = V_400` | `B2 = V_out` | 高压双电压 | SEQ2 · `CONV08` → `ADCRESULT8` / `ADCRESULT9` | **省周期关键**：逆变侧一次转换同时拿到母线前馈与输出电压反馈，零时间差；DC-DC 侧也可共用该对读 `V_400` |
 | **Pair 3** | `A3 = I_L_inv` | `B3 = I_L_out` | 逆变 LCL 双电流 | SEQ2 · `CONV09` → `ADCRESULT10` / `ADCRESULT11` | 严格同步锁存，直接做差得电容电流 `i_C = I_L_inv - I_L_out` 做有源阻尼 |
 
-在 CCS 中可查看 `adc_sample` 各物理通道的 `Raw`、`Voltage` 和 `ActualValue`。引脚电压按 3.0 V / 4095 换算，各通道直接按 `ActualValue = Gain * Voltage + Offset` 输出瞬时物理量（滤波/平均处理由各控制模块按需执行）；默认 `Gain = 1.0f`、`Offset = 0.0f`（传感器标定系数待实测填入）。原模板 `adc_isr()` 与 `Timer1_IRQn()` 已移除。
+在 CCS 中可查看 `adc_sample` 各物理通道的 `Raw`、`Voltage`、`ZeroVoltage`、`Offset` 和 `ActualValue`，以及 `adc_zero_calib.State`（`Calibrated`、`FaultMask`、`CalibRequest`）。引脚电压按 3.0 V / 4095 换算，各通道直接按 `ActualValue = Gain * Voltage + Offset` 输出瞬时物理量；上电 `Init` 阶段自动对 `I_in`、`I_L`、`I_L_inv`、`I_L_out` 和离网 `V_out` 做 1000 拍（20 ms）零偏自校准并回写 `Offset = -Gain * ZeroVoltage`（`V_in`、`V_75`、`V_400` 保持原标定不自动清零）；默认 `Gain = 1.0f`、`Offset = 0.0f`（传感器标定系数与零点窗口待实测填入）。原模板 `adc_isr()` 与 `Timer1_IRQn()` 已移除。
 
 ## 软件架构
 
@@ -122,6 +122,7 @@ ePWM3/ePWM4 使用相同的 `TBPRD` 和 TBCLK 分频。同步后，ePWM3 从零�
 | 逆变桥 · ePWM3/4 | `inverter_controller` | [InverterController](APP/APP_Libraries/inverter_drive.h) | [GetInverterHandle()](APP/inverter_drive.c) |
 | 逆变双闭环 | `inverter_control_controller` | [InverterControlController](APP/APP_Libraries/inverter_control.h) | [GetInverterControlHandle()](APP/inverter_control.c) |
 | ADC 采样 | `adc_sample` | [ADCSample](APP/APP_Libraries/adc_sample.h) | [GetADCSampleHandle()](APP/adc_sample.c) |
+| ADC 零偏自校准 | `adc_zero_calib` | [ADCZeroCalib](APP/APP_Libraries/adc_sample.h) | [GetADCZeroCalibHandle()](APP/adc_sample.c) |
 
 **说明**：原模板旧控制器 `function.c/.h` 及旧中断 `adc_isr()`、`Timer1_IRQn()` 已删除，Boost 驱动统一使用 `GetEPWM1DriveHandle()`。
 

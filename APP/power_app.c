@@ -11,6 +11,7 @@
 #include "inverter_control.h"
 #include "power_state.h"
 #include "adc.h"
+#include "adc_sample.h"
 #include "timer1.h"
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
@@ -47,6 +48,7 @@ void PowerApp_Init(void)
     Microinverter_StateM_Init(GetMicroinverterStateMHandle());  // 初始化整机状态机，不解除输出封锁。
 
     LED_Init();
+    ADCSample_ZeroCalib_Init();                                 // 复位零偏自校准状态并预计算平均系数。
     ADC_Init();                                                 // 先准备 SEQ1/SEQ2 和中断入口，再配置触发源。
     EPWM1_ADCTrigger_Init();                                    // 配置 ePWM1 零点 SOCA 触发 SEQ1，时基仍冻结。
     EPWM3_ADCTrigger_Init();                                    // 配置 ePWM3 峰值 SOCB 触发 SEQ2，时基仍冻结。

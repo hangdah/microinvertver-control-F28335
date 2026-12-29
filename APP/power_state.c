@@ -5,6 +5,7 @@
  */
 
 #include "power_state.h"
+#include "adc_sample.h"
 #include "dcdc_control.h"
 #include "dcdc_drive.h"
 #include "inverter_drive.h"
@@ -51,6 +52,7 @@ void Microinverter_StateM_Init(MicroinverterStateMController *p)
     // 此时中断尚未开放，清除上次调试留下的给定和计数。
     memset(p, 0, sizeof(*p));
     p->Config.RiseMode = RISE_CLOSED_LOOP;          // RISE_CLOSED_LOOP 支持单电流环与方案一两级解耦闭环软启动
+    p->Config.CalibDelayTicks = 20U;                // 上电等待 100 ms 预充稳态后启动 20 ms 零偏自校准
     p->Config.WaitTicks = 300U;                     // 连续等待 1.5 s
     p->Config.RampTicks[RISE_BOOST] = 200U;         // Boost 软启动 1 s
     p->Config.RampTicks[RISE_LLC] = 100U;           // LLC 软启动 0.5 s
@@ -154,23 +156,69 @@ static void StateMDisableAll(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 执行 Init 状态，封锁各级输出并进入 Wait。
- * @param[in,out] p 整机句柄，清零三级给定并重置启动进度。
+ * @brief 执行 Init 状态：保持四路封锁，上电延时后完成 20 ms 零偏自校准并校验窗口，通过后进入 Wait。
+ * @param[in,out] p 整机句柄，推进上电等待计数、更新零偏校准流程及状态切换。
  * @return 无。
  */
 static void StateMInit(MicroinverterStateMController *p)
 {
-    StateMDisableAll(p);
-    StateMEnterWait(p);
+    ADCZeroCalib *calib = GetADCZeroCalibHandle();
+    ADCZeroCalibResult res;
+
+    // 零偏自校准越界故障时撤销许可并保持四路封锁停在 Init；置 CalibRequest 可重新校准。
+    if (calib->State.FaultMask != 0U)
+    {
+        p->State.RunEnable = 0U;
+        if (calib->State.CalibRequest != 0U)
+        {
+            ADCSample_ZeroCalib_Start();
+        }
+        return;
+    }
+
+    // 上电首拍执行全封锁并延时 CalibDelayTicks 等待预充电流归零，随后启动 20 ms 同步采集。
+    if (calib->State.Started == 0U)
+    {
+        if (p->State.WaitTicks == 0U)
+        {
+            StateMDisableAll(p);
+        }
+        if (++p->State.WaitTicks >= p->Config.CalibDelayTicks)
+        {
+            ADCSample_ZeroCalib_Start();
+        }
+        return;
+    }
+
+    res = ADCSample_ZeroCalib_CheckDone();
+    if (res == ADC_CALIB_PASS)
+    {
+        StateMEnterWait(p);
+    }
+    else if (res == ADC_CALIB_FAIL)
+    {
+        p->State.RunEnable = 0U;
+    }
 }
 
 /**
- * @brief 运行许可连续有效达到设定时间后进入 Rise。
+ * @brief 运行许可连续有效达到设定时间后进入 Rise；停机等待期间置 CalibRequest 可手动重校零偏。
  * @param[in,out] p 整机句柄，读取运行许可和等待拍数，更新等待计数及状态。
  * @return 无。
  */
 static void StateMWait(MicroinverterStateMController *p)
 {
+    ADCZeroCalib *calib = GetADCZeroCalibHandle();
+
+    // 停机封锁状态下收到手动重校请求，立即启动一轮 20 ms 零偏自校准并切回 Init 等待完成。
+    if ((p->State.RunEnable == 0U) && (calib->State.CalibRequest != 0U))
+    {
+        p->State.WaitTicks = 0U;
+        ADCSample_ZeroCalib_Start();
+        p->State.StateM = MICRO_STATE_INIT;
+        return;
+    }
+
     // 运行许可撤销后重新计时，默认等待 1.5 s。
     if (p->State.RunEnable == 0U)
     {

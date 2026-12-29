@@ -32,7 +32,7 @@ main.c                          程序入口：PowerApp_Init() → PowerApp_Star
    ├─ APP/inverter_control.c    逆变双闭环控制（50 Hz 离网 QPR + P + 多路前馈，由 SEQ2 50 kHz 调度）
    ├─ APP/power_state.c         整机五态机（Init/Wait/Rise/Run/Err）、方案一闭环软启动与停机联锁（Timer1 5 ms 调度）
    ├─ APP/adc.c                 双独立排序器同步采样配置与 SEQ1 / SEQ2 独立中断服务函数
-   │  └─ APP/adc_sample.c       8 路原始码读取、引脚电压换算与瞬时物理量标定换算
+   │  └─ APP/adc_sample.c       8 路瞬时物理量换算与上电静态零偏自校准（1000 拍 = 20 ms）
    └─ APP/timer1.c              CPU Timer1 初始化、启停与 5 ms 慢速调度中断入口
 APP/epwm.c                      底层 ePWM 寄存器初始化、全局时基控制与 ADC 触发配置
 APP/led.c                       板载 LED1~7 GPIO 初始化（LED1/LED2 用于 ISR 耗时示波器打点）
@@ -55,6 +55,7 @@ DSP2833x_Libraries/             TI 器件支持库、系统时钟、ADC 校准�
 | 逆变驱动 (ePWM3/4) | `inverter_controller` | `InverterController` | [inverter_drive.h](../APP/APP_Libraries/inverter_drive.h) / [inverter_drive.c](../APP/inverter_drive.c) |
 | 逆变双闭环 | `inverter_control_controller` | `InverterControlController` | [inverter_control.h](../APP/APP_Libraries/inverter_control.h) / [inverter_control.c](../APP/inverter_control.c) |
 | ADC 采样 | `adc_sample` | `ADCSample` | [adc_sample.h](../APP/APP_Libraries/adc_sample.h) / [adc_sample.c](../APP/adc_sample.c) |
+| ADC 零偏自校准 | `adc_zero_calib` | `ADCZeroCalib` | [adc_sample.h](../APP/APP_Libraries/adc_sample.h) / [adc_sample.c](../APP/adc_sample.c) |
 
 **三段式结构设计原则**：
 - **`Config`**：用户配置输入（频率、死区、目标值、PI/QPR 增益、限幅）。修改硬件相关 `Config` 后须先关闭中断、冻结时基并重新初始化；高频 ISR **不直接读取**待生效的 `Config`。
@@ -118,6 +119,10 @@ ADCRESULTx >> 4 ──→ Raw (0~4095)
 ```
 
 - **控制侧统一读取 `ActualValue`**：`DCDCControl_Enable()`、`DCDCControl_Step()`、`DCDCControl_AccumV400()` 与 `InverterControl_Step()` 均直接读取 `adc->X.ActualValue`，避免重复标定乘加；滤波或平均处理统一放在各自控制模块内部按需实现（其中 `V_75` 中环已做 10 拍算术平均，`V_400` 外外环已做 500 拍整周期算术平均，其余通道已在各控制步进函数中预留滤波处理位置）。
+- **上电静态零偏自校准（`adc_zero_calib`）**：
+  - 在 `MICRO_STATE_INIT` 封锁四路期间，延时 `CalibDelayTicks`（默认 `20` 拍 = 100 ms，等待预充电流归零）后由 SEQ1 与 SEQ2 同步累加 `1000` 拍（恰好 `20 ms` = 1 个 50 Hz 周期），测得静态零点电压 `ZeroVoltage`；
+  - 仅校准上电零输入通道：`I_in`、`I_L`（SEQ1）及 `I_L_inv`、`I_L_out`、离网可选 `V_out`（SEQ2，`CalibVOutEnable = 1U`；并网置 `0U`）；直流带压通道 `V_in`、`V_75`、`V_400` 保持原标定不参与清零；
+  - 校验各路 `ZeroVoltage` 落在安全窗 `[ZeroMin, ZeroMax]`（默认 `[0.0, 3.0]` V，标定后按硬件收紧）内后，直接回写 `Offset = -Gain * ZeroVoltage`，不增加 50 kHz 运行期计算量；任一路越界则置 `FaultMask` 并保持封锁停在 `MICRO_STATE_INIT` 禁止起机。
 
 ### 4.3 双路触发点设计原理（错峰 10 μs + 低延迟装载）
 
@@ -273,7 +278,8 @@ IRef ──► (+) ──► [P 电流内环 (ILoopKp)] ──► (+) ──► 
 ```mermaid
 stateDiagram-v2
     [*] --> MICRO_STATE_INIT : PowerApp_Init()
-    MICRO_STATE_INIT --> MICRO_STATE_WAIT : 封锁四路并清零给定
+    MICRO_STATE_INIT --> MICRO_STATE_WAIT : 封锁四路 → 延时 100 ms → 20 ms 零偏自校准通过
+    MICRO_STATE_WAIT --> MICRO_STATE_INIT : 停机状态下置 adc_zero_calib.State.CalibRequest = 1
     MICRO_STATE_WAIT --> MICRO_STATE_RISE : RunEnable == 1 连续保持 WaitTicks (默认 300 拍 = 1.5 s)
     MICRO_STATE_RISE --> MICRO_STATE_RUN : 按 Config.RiseMode 完成软启动/直接启动
     MICRO_STATE_RISE --> MICRO_STATE_WAIT : RunEnable == 0 或跳闸或同步校验失败
@@ -324,7 +330,7 @@ stateDiagram-v2
 | 所属句柄与源文件 | 关键配置字段 | 当前源码默认值 | 含义与备注 |
 | --- | --- | --- | --- |
 | `microinverter_stateM`<br>[power_state.c](../APP/power_state.c) | `Config.RiseMode` / `State.RunEnable` | `RISE_CLOSED_LOOP` (`1`) / `0U` | 默认闭环软启动，上电停在 `Wait` 等待手动置 `RunEnable = 1` |
-| `microinverter_stateM` | `WaitTicks` / `RampTicks[0..2]` | `300U` (1.5 s) / `[200, 100, 200]` (1.0 / 0.5 / 1.0 s) | 以 5 ms Timer1 为一拍 |
+| `microinverter_stateM` | `CalibDelayTicks` / `WaitTicks` / `RampTicks[0..2]` | `20U` (100 ms) / `300U` (1.5 s) / `[200, 100, 200]` (1.0 / 0.5 / 1.0 s) | 以 5 ms Timer1 为一拍 |
 | `epwm1_drive_controller`<br>[dcdc_drive.c](../APP/dcdc_drive.c) | `PWMFrequencyHz` / `Duty` / `DeadTimeUs` | `150000.0f` / `0.24f` / `0.2f` | `TBPRD = 500`，开环目标占空比 24% |
 | `epwm2_drive_controller`<br>[dcdc_drive.c](../APP/dcdc_drive.c) | `PWMFrequencyHz` / `Duty` / `DeadTimeUs` | `300000.0f` / `0.5f` / `0.1f` | 目标 `TBPRD = 250`，自动计算倍频起点 `LLCStartTBPRD = 125` (600 kHz) |
 | `inverter_controller`<br>[inverter_drive.c](../APP/inverter_drive.c) | `PWMFrequencyHz` / `ModulationIndex` / `DeadTimeUs` | `50000.0f` / `0.78f` / `0.3f` (3/4 同) | `TBPRD = 1500`，默认 `INVERTER_MODULATION_UNIPOLAR_DOUBLE_FREQ`，占空比限幅 `[0.05, 0.95]` |
@@ -335,7 +341,7 @@ stateDiagram-v2
 | `inverter_control_controller`<br>[inverter_control.c](../APP/inverter_control.c) | `SineFrequencyHz` / `VRefPeak` | `50.0 Hz` / `311.127 V` (220 Vrms) | 离网正弦参考目标 |
 | `inverter_control_controller` | `VLoopKp, Kr, Wc` / `QPROutMax` | `0.05, 20.0, 6.2831853` / `10.0 A` | QPR 外环参数（**占位值，待整定**） |
 | `inverter_control_controller` | `ILOutFFGain` / `IRefMax` / `ILoopKp` / `VOutFFGain` / `VBusMin` / `ModMax` | `1.0` / `15.0 A` / `5.0` / `1.0` / `50.0 V` / `0.95` | 电流前馈、内环 P、电压前馈与防除零保护（**占位值，待整定**） |
-| `adc_sample`<br>[adc_sample.c](../APP/adc_sample.c) | 8 路通道 `Gain` / `Offset` | 全部 `1.0f` / `0.0f` | **未标定**，输出默认仍为 0～3.0 V 引脚电压 |
+| `adc_sample` / `adc_zero_calib`<br>[adc_sample.c](../APP/adc_sample.c) | 8 路 `Gain`/`Offset` 与 `Samples`/`CalibVOutEnable`/零点窗口 | `1.0f`/`0.0f`；`1000U` (20 ms) / `1U` / `[0.0, 3.0]` V | 标定后按硬件收紧各路零点窗口；上电自校准自动回写电流与离网 `V_out` 的 `Offset` |
 
 ### 9.2 CCS Expressions 常用观测表达式与操作注意
 
@@ -343,7 +349,8 @@ stateDiagram-v2
 | --- | --- | --- |
 | 状态机启停与进度 | `microinverter_stateM.State.RunEnable`、`State.StateM`、`State.RiseStep`、`State.Ref` | 起停总开关（置 0 停机回 Wait，须至少经过一个 5 ms 拍再生效）、状态（0=Init, 1=Wait, 2=Rise, 3=Run）与进度 |
 | 三级驱动在线值 | `epwm1_drive_controller.State.Duty`、`epwm2_drive_controller.State.LLCTBPRD`、`inverter_controller.State.AmplitudeScale`、`State.Index` | 核对 Boost 占空比、LLC 当前周期（125→250）、逆变开环幅值与查表索引（0～999） |
-| ADC 8 路采样 | `adc_sample.V_in`、`I_in`、`V_75`、`I_L`、`V_400`、`V_out`、`I_L_inv`、`I_L_out` | 展开查看 `Raw`、`Voltage`、`ActualValue` |
+| ADC 8 路采样 | `adc_sample.V_in`、`I_in`、`V_75`、`I_L`、`V_400`、`V_out`、`I_L_inv`、`I_L_out` | 展开查看 `Raw`、`Voltage`、`ZeroVoltage`、`Offset`、`ActualValue` |
+| 零偏自校准 | `adc_zero_calib.State`（`Calibrated`, `FaultMask`, `CalibRequest`, `Started`） | 确认上电零偏校准通过（`Calibrated == 1`, `FaultMask == 0`）；停机时置 `CalibRequest = 1` 可手动重校 |
 | DC-DC 闭环观测 | `dcdc_control_controller.State`（`Enable`, `V400LoopEnable`, `ILimitActive`, `V75Ref`, `V75`, `V400Avg`, `V75Delta`, `IL`, `IRef`, `IRefLimit`, `DutyFF`, `Duty`） | 核对三层解耦环给定、反馈、软启限流停坡标志、占空比前馈与合成占空比 |
 | 逆变双闭环观测 | `inverter_control_controller.State`（`Enable`, `AmplitudeScale`, `VRef`, `VOut`, `VBus`, `QPROut`, `IRef`, `ILoopOut`, `VInvRef`, `Modulation`） | 逐级核对 QPR、前馈、内环 P 与归一化调制度 `m` |
 | 硬件封锁状态 | `EPwm1Regs.TZFLG.bit.OST` ～ `EPwm4Regs.TZFLG.bit.OST` | 确认真实硬件封锁状态（`1` = 封锁，`0` = 解封） |
@@ -353,7 +360,7 @@ stateDiagram-v2
 - **禁止裸改 `State.Enable = 1` 切入闭环**：应通过状态机或调用 `DCDCControl_Enable()` / `InverterControl_Enable()` 切入，确保积分器无扰预置和 QPR/正弦相位归零。
 - **修改配置须停机冻结**：更改频率、死区、调制模式等底层 `Config` 后须关中断、冻结时基并重新初始化；运行中请勿切换 `RiseMode`。
 - **常见异常排查**：
-  - **一直停在 `Init`**：`PowerApp_Start()` 检测到四路 `TZFLG.OST` 未全部锁存而提前返回，Timer1 未启动。
+  - **一直停在 `Init`**：检查四路 `TZFLG.OST` 是否在 `PowerApp_Start()` 时未全锁存导致 Timer1 未启动；或查看 `adc_zero_calib.State.FaultMask` 是否非零（某通道静态零点引脚电压超出安全窗口）。
   - **一直停在 `Wait`**：检查 `RunEnable` 是否连续保持 `1` 满 `WaitTicks`（300 拍 = 1.5 s）。
   - **逆变阶段启动失败退回 `Wait`**：检查 `EPwm2/3/4Regs.TBSTS.bit.SYNCI` 是否全为 `1`，确认 `ePWM2` 时钟及 `SYNCOSEL = TB_SYNC_IN` 未被破坏；或检查 `TZ1` 是否意外拉低触发了 OST。
   - **已到 `Run` 无波形**：检查四路 `TZFLG.OST`、驱动 `State.Running` 以及闭环使能标志。

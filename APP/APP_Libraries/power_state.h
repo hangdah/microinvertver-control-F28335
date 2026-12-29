@@ -38,6 +38,7 @@ typedef enum
 typedef struct
 {
     MicroinverterRiseMode RiseMode;         // 停机时选择开环、闭环或直接启动
+    Uint16 CalibDelayTicks;                 // 上电后等待预充与前端稳定的拍数，随后启动 20 ms 零偏自校准
     Uint16 WaitTicks;                       // 起机等待拍数
     Uint16 RampTicks[RISE_STEP_COUNT];      // 各级斜坡所需拍数，至少为 1 拍
     float RampStep[RISE_STEP_COUNT];        // 初始化时按拍数换算的每拍归一化增量
