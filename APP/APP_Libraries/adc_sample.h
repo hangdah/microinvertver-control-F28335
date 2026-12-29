@@ -35,8 +35,7 @@ typedef struct
     float Offset;               // 零点偏移，单位与实际值相同
     Uint16 Raw;                 // 右对齐的 12 位采样码
     float Voltage;              // 本次 ADC 引脚电压，单位 V
-    float FilteredVoltage;      // 一阶低通滤波后的引脚电压，单位 V
-    float ActualValue;          // 采样实际值，单位由通道标定决定
+    float ActualValue;          // 本次采样换算后的瞬时实际值，单位由通道标定决定
 } ADCSampleChannel;
 
 typedef struct

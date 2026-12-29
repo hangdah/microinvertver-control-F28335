@@ -79,7 +79,7 @@ interrupt void ADC_SEQ1_IRQn(void)
     LED1_ON;
     volatile ADCSample *p = GetADCSampleHandle();
 
-    // 1. 读取 SEQ1 四路结果（V_in、I_in、V_75、I_L），换算引脚电压、滤波并计算实际值。
+    // 1. 读取 SEQ1 四路结果（V_in、I_in、V_75、I_L），换算引脚电压并计算瞬时实际值。
     ADCSample_ProcessSeq1(p);
 
     // 2. DC-DC 快速环计算：两级解耦闭环时 5 kHz V_75 中环 + 50 kHz I_L 内环与前馈；单电流环时旁路中环；未使能时直接返回。
@@ -108,7 +108,7 @@ interrupt void ADC_SEQ2_IRQn(void)
     volatile ADCSample *p = GetADCSampleHandle();
     InverterControlController *invCtrl = GetInverterControlHandle();
 
-    // 1. 读取 SEQ2 四路结果（V_400、V_out、I_L_inv、I_L_out），换算引脚电压、滤波并计算实际值。
+    // 1. 读取 SEQ2 四路结果（V_400、V_out、I_L_inv、I_L_out），换算引脚电压并计算瞬时实际值。
     ADCSample_ProcessSeq2(p);
 
     // 2. 累加瞬时 V_400，满整周期拍数后输出无 100 Hz 纹波均值，供 Timer1 慢速外外环消费。

@@ -122,7 +122,7 @@ void InverterControl_Disable(InverterControlController *p);
 /**
  * @brief 每 20 us 在 SEQ2 中断中执行一次 QPR 外环、前馈与 P 内环计算，并检测逆变桥 OST。
  * @param[in,out] p 逆变闭环句柄，更新参考正弦、反馈、控制器状态与调制度。
- * @param[in] adc 采样句柄，读取 V_400、V_out、I_L_inv 和 I_L_out 的瞬时引脚电压与标定参数。
+ * @param[in] adc 采样句柄，读取本拍 ADCSample_ProcessSeq2 已换算的 V_400、V_out、I_L_inv 和 I_L_out 实际值。
  * @return 无。
  */
 void InverterControl_Step(InverterControlController *p, volatile ADCSample *adc);

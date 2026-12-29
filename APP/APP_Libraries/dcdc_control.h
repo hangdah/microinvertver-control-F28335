@@ -152,7 +152,7 @@ void DCDCControl_DisableV400Loop(DCDCControlController *p);
 /**
  * @brief SEQ1 50 kHz 中断内执行 V_75 中环（5 kHz）与 I_L 内环（50 kHz + 占空比前馈）或单电流环计算。
  * @param[in,out] p DC-DC 闭环句柄。
- * @param[in] adc 采样句柄，读取本拍 Pair 0/1 同步锁存的 V_in、V_75 与 I_L。
+ * @param[in] adc 采样句柄，读取本拍 SEQ1 已换算的 V_in、V_75 与 I_L 实际值。
  * @return 无。
  */
 void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc);
@@ -167,7 +167,7 @@ void DCDCControl_UpdatePWM(DCDCControlController *p);
 /**
  * @brief SEQ2 50 kHz 中断内累加瞬时 V_400，满整周期拍数后输出均值并置位就绪标志。
  * @param[in,out] p DC-DC 闭环句柄。
- * @param[in] adc 采样句柄，读取本拍 Pair 2 同步锁存的 V_400。
+ * @param[in] adc 采样句柄，读取本拍 SEQ2 已换算的 V_400 实际值。
  * @return 无。
  */
 void DCDCControl_AccumV400(DCDCControlController *p, volatile ADCSample *adc);

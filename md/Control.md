@@ -32,7 +32,7 @@ main.c                          程序入口：PowerApp_Init() → PowerApp_Star
    ├─ APP/inverter_control.c    逆变双闭环控制（50 Hz 离网 QPR + P + 多路前馈，由 SEQ2 50 kHz 调度）
    ├─ APP/power_state.c         整机五态机（Init/Wait/Rise/Run/Err）、方案一闭环软启动与停机联锁（Timer1 5 ms 调度）
    ├─ APP/adc.c                 双独立排序器同步采样配置与 SEQ1 / SEQ2 独立中断服务函数
-   │  └─ APP/adc_sample.c       8 路原始码读取、引脚电压换算、一阶 IIR 滤波与物理量标定
+   │  └─ APP/adc_sample.c       8 路原始码读取、引脚电压换算与瞬时物理量标定换算
    └─ APP/timer1.c              CPU Timer1 初始化、启停与 5 ms 慢速调度中断入口
 APP/epwm.c                      底层 ePWM 寄存器初始化、全局时基控制与 ADC 触发配置
 APP/led.c                       板载 LED1~7 GPIO 初始化（LED1/LED2 用于 ISR 耗时示波器打点）
@@ -107,18 +107,17 @@ flowchart LR
 - **核心模式**：双独立排序器（`SEQ_CASC = 0`）、单次触发运行（`CONT_RUN = 0`，ISR 末尾手动 `RST_SEQx = 1`）、同步采样（`SMODE_SEL = 1`）。
 - **转换耗时**：每排序器 2 步同步采样（`MAX_CONV1 = MAX_CONV2 = 1`，各 4 路结果），F28335 共享单 12-bit SAR 核，单轮转换从 SOC 到进入 ISR 约需 **2.1～2.3 μs（~2.2 μs）**。
 
-### 4.2 数据处理流水线：瞬时值 vs 8 Hz 滤波值
+### 4.2 数据处理流水线（统一换算瞬时实际值）
 
-[APP/adc_sample.c](../APP/adc_sample.c) 的 `ADCSample_ProcessSeq1()`（更新 `V_in`, `I_in`, `V_75`, `I_L`）和 `ADCSample_ProcessSeq2()`（更新 `V_400`, `V_out`, `I_L_inv`, `I_L_out`）执行统一换算：
+[APP/adc_sample.c](../APP/adc_sample.c) 的 `ADCSample_ProcessSeq1()`（更新 `V_in`, `I_in`, `V_75`, `I_L`）和 `ADCSample_ProcessSeq2()`（更新 `V_400`, `V_out`, `I_L_inv`, `I_L_out`）统一执行三步换算，**不在采样层做滤波**：
 
 ```text
 ADCRESULTx >> 4 ──→ Raw (0~4095)
-  ──→ Voltage = Raw × (3.0 / 4095.0)                      [瞬时引脚电压，0~3.0 V]
-  ──→ FilteredVoltage += 0.001 × (Voltage - Filtered)     [一阶 IIR，50 kHz 下 fc ≈ 7.96 Hz]
-  ──→ ActualValue = Gain × FilteredVoltage + Offset       [慢速观测物理量]
+  ──→ Voltage = Raw × (3.0 / 4095.0)               [瞬时引脚电压，0~3.0 V]
+  ──→ ActualValue = Gain × Voltage + Offset        [瞬时物理量实际值]
 ```
 
-- **高频闭环使用瞬时值**：`DCDCControl_Step()` 与 `InverterControl_Step()` **不读取** 8 Hz 滤波后的 `ActualValue`（避免 50 Hz 交流衰减与严重相位滞后），而是直接以本拍同步锁存的 `Voltage` 现场计算 `Gain * Voltage + Offset`。
+- **控制侧统一读取 `ActualValue`**：`DCDCControl_Enable()`、`DCDCControl_Step()`、`DCDCControl_AccumV400()` 与 `InverterControl_Step()` 均直接读取 `adc->X.ActualValue`，避免重复标定乘加；滤波或平均处理统一放在各自控制模块内部按需实现（其中 `V_75` 中环已做 10 拍算术平均，`V_400` 外外环已做 500 拍整周期算术平均，其余通道已在各控制步进函数中预留滤波处理位置）。
 
 ### 4.3 双路触发点设计原理（错峰 10 μs + 低延迟装载）
 
@@ -262,8 +261,7 @@ IRef ──► (+) ──► [P 电流内环 (ILoopKp)] ──► (+) ──► 
   - **20 μs 快保护（SEQ1/SEQ2）**：SEQ1 判 `I_L` 过流与 `V_75` 过压，SEQ2 判 `V_400` 过压，连续 2～3 拍超限直接软件写四路 `TZFRC.OST = 1` 并报故障码进入 `MICRO_STATE_ERR`；
   - **5 ms 慢保护（Timer1）**：处理 `V_in` 欠压/过压窗口、软启动超时及 LLC 变比校验。
 - **高频 ISR 耗时与嵌套优化**：
-  - 将 [APP/adc_sample.c](../APP/adc_sample.c) 中每 `20 μs` 计算一次的 8 路 8 Hz 低通滤波移出高频中断（改在 Timer1 或主循环按需更新），并在 ISR 内减少 `volatile` 反复访存；
-  - 评估在 `PowerApp_Timer1_IRQn()` 入口屏蔽 `M_INT13` 后临时 `EINT` 开放嵌套，确保 5 ms 慢速逻辑绝不阻塞 50 kHz `SEQ2` 的 `t = 20 μs` 零点装载。
+  - 采样层已取消 8 路 8 Hz IIR 滤波并消除控制层重复标定乘加，后续可按需评估在 `PowerApp_Timer1_IRQn()` 入口屏蔽 `M_INT13` 后临时 `EINT` 开放嵌套，确保 5 ms 慢速逻辑绝不阻塞 50 kHz `SEQ2` 的 `t = 20 μs` 零点装载。
 - **未来 MPPT 扩展**：并网 MPPT 模式下可将最外层由 `V_400` 修正环切换为 MPPT 给定，`V_75` 中环保留作为中间母线过压钳位保护。
 
 ---
@@ -345,7 +343,7 @@ stateDiagram-v2
 | --- | --- | --- |
 | 状态机启停与进度 | `microinverter_stateM.State.RunEnable`、`State.StateM`、`State.RiseStep`、`State.Ref` | 起停总开关（置 0 停机回 Wait，须至少经过一个 5 ms 拍再生效）、状态（0=Init, 1=Wait, 2=Rise, 3=Run）与进度 |
 | 三级驱动在线值 | `epwm1_drive_controller.State.Duty`、`epwm2_drive_controller.State.LLCTBPRD`、`inverter_controller.State.AmplitudeScale`、`State.Index` | 核对 Boost 占空比、LLC 当前周期（125→250）、逆变开环幅值与查表索引（0～999） |
-| ADC 8 路采样 | `adc_sample.V_in`、`I_in`、`V_75`、`I_L`、`V_400`、`V_out`、`I_L_inv`、`I_L_out` | 展开查看 `Raw`、`Voltage`、`FilteredVoltage`、`ActualValue` |
+| ADC 8 路采样 | `adc_sample.V_in`、`I_in`、`V_75`、`I_L`、`V_400`、`V_out`、`I_L_inv`、`I_L_out` | 展开查看 `Raw`、`Voltage`、`ActualValue` |
 | DC-DC 闭环观测 | `dcdc_control_controller.State`（`Enable`, `V400LoopEnable`, `ILimitActive`, `V75Ref`, `V75`, `V400Avg`, `V75Delta`, `IL`, `IRef`, `IRefLimit`, `DutyFF`, `Duty`） | 核对三层解耦环给定、反馈、软启限流停坡标志、占空比前馈与合成占空比 |
 | 逆变双闭环观测 | `inverter_control_controller.State`（`Enable`, `AmplitudeScale`, `VRef`, `VOut`, `VBus`, `QPROut`, `IRef`, `ILoopOut`, `VInvRef`, `Modulation`） | 逐级核对 QPR、前馈、内环 P 与归一化调制度 `m` |
 | 硬件封锁状态 | `EPwm1Regs.TZFLG.bit.OST` ～ `EPwm4Regs.TZFLG.bit.OST` | 确认真实硬件封锁状态（`1` = 封锁，`0` = 解封） |

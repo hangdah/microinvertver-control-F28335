@@ -155,7 +155,7 @@ void InverterControl_Disable(InverterControlController *p)
 /**
  * @brief 每 20 us 在 SEQ2 中断中执行一次逆变双闭环计算（QPR 外环 + 电流前馈 + P 内环 + 电压/母线前馈）并检测逆变桥 OST。
  * @param[in,out] p 逆变闭环句柄，读取参考缩放与生效参数，更新反馈、控制状态与调制度。
- * @param[in] adc 采样句柄，读取本拍同步锁存的 V_400、V_out、I_L_inv 和 I_L_out 瞬时引脚电压与标定参数。
+ * @param[in] adc 采样句柄，读取本拍 ADCSample_ProcessSeq2 已换算的 V_400、V_out、I_L_inv 和 I_L_out 实际值。
  * @return 无。
  */
 void InverterControl_Step(InverterControlController *p, volatile ADCSample *adc)
@@ -192,35 +192,37 @@ void InverterControl_Step(InverterControlController *p, volatile ADCSample *adc)
         return;
     }
 
-    // 1. 直接由本拍同步采样的瞬时引脚电压换算四路物理量，避免 8 Hz 低通滤波带来的衰减与相移。
-    vBus = adc->V_400.Gain * adc->V_400.Voltage + adc->V_400.Offset;
-    vOut = adc->V_out.Gain * adc->V_out.Voltage + adc->V_out.Offset;
-    iLInv = adc->I_L_inv.Gain * adc->I_L_inv.Voltage + adc->I_L_inv.Offset;
-    iLOut = adc->I_L_out.Gain * adc->I_L_out.Voltage + adc->I_L_out.Offset;
+    // 1. 直接读取 ADCSample_ProcessSeq2 已换算的本拍瞬时实际值。
+    vBus = adc->V_400.ActualValue;
+    vOut = adc->V_out.ActualValue;
+    iLInv = adc->I_L_inv.ActualValue;
+    iLOut = adc->I_L_out.ActualValue;
 
-    // 2. 生成当前拍 50 Hz 正弦参考电压 V_Ref，随后推进正交相位至下一拍。
+    // 2. 预留控制侧滤波/平均处理位置（如需对 V_400 / V_out / I_L_inv / I_L_out 预处理，可在此处添加）。
+
+    // 3. 生成当前拍 50 Hz 正弦参考电压 V_Ref，随后推进正交相位至下一拍。
     vRef = p->Loop.VRefPeak * p->State.AmplitudeScale * p->Loop.SineRef.SinVal;
     InverterSineRef_Advance(&p->Loop.SineRef);
 
-    // 3. 电压外环：QPR 控制器根据电压误差 (V_Ref - V_out) 输出电容电流参考。
+    // 4. 电压外环：QPR 控制器根据电压误差 (V_Ref - V_out) 输出电容电流参考。
     qprOut = InverterQPR_Step(&p->Loop.VLoop, vRef - vOut);
 
-    // 4. 叠加输出电流前馈 (Gain * I_L_out) 并做内环电感电流参考对称限幅。
+    // 5. 叠加输出电流前馈 (Gain * I_L_out) 并做内环电感电流参考对称限幅。
     iRef = InverterControl_Clamp(qprOut + p->Loop.ILOutFeedforwardGain * iLOut,
                                  -p->Loop.IRefMax, p->Loop.IRefMax);
 
-    // 5. 电流内环：P 控制器根据电感电流误差 (I_ref - I_L_inv) 输出桥臂补偿电压。
+    // 6. 电流内环：P 控制器根据电感电流误差 (I_ref - I_L_inv) 输出桥臂补偿电压。
     iLoopOut = p->Loop.ILoopKp * (iRef - iLInv);
 
-    // 6. 叠加输出电压前馈 (+ V_out * K_ff_v)。
+    // 7. 叠加输出电压前馈 (+ V_out * K_ff_v)。
     vInvRef = iLoopOut + p->Loop.VOutFeedforwardGain * vOut;
 
-    // 7. 除以母线电压 V_400 归一化得到调制度 m，带母线下限防除零并对称限幅。
+    // 8. 除以母线电压 V_400 归一化得到调制度 m，带母线下限防除零并对称限幅。
     vBusEff = (vBus > p->Loop.VBusMin) ? vBus : p->Loop.VBusMin;
     modulation = InverterControl_Clamp(vInvRef / vBusEff,
                                        -p->Loop.ModulationMax, p->Loop.ModulationMax);
 
-    // 8. 刷新 CCS 观测状态。
+    // 9. 刷新 CCS 观测状态。
     p->State.VBus = vBus;
     p->State.VOut = vOut;
     p->State.ILInv = iLInv;

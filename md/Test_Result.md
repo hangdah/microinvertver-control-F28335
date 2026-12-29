@@ -57,8 +57,8 @@
 2. **为何 `--fp_mode=relaxed` 未带来明显提速**：
    - 核对重编译生成的 `Debug/dah_microinverter_version1.map` 确认：TMS320F28335 仅有 FPU32 而**无 TMU 硬件除法单元**，默认运行库 `rts2800_fpu32.lib` 中的浮点除法例程 `fs_div28.asm.obj`（`FS$$DIV`）依然保留并位于 `FLASHA`（`0x338de6`），`--fp_mode=relaxed` 无法将 `vInvRef / vBusEff` 替换为单周期硬件指令。
 3. **后续可落地的进一步代码降耗方向**：
-   - **消除高频冗余滤波与 `volatile` 反复访存（收益最高）**：将 [APP/adc_sample.c](../APP/adc_sample.c) 中每 `20 μs` 计算 8 路 8 Hz 低通滤波（`FilteredVoltage` / `ActualValue`）的工作迁出 50 kHz 中断（下沉至 5 ms Timer1 或主循环），并在高频采样与闭环中合并一次局部换算。
-   - **消除 `vInvRef / vBusEff` 跨区调用 Flash 除法**：在代码中使用 FPU32 快速倒数估算指令（`__einvf32` + 一步牛顿迭代，纯 RAM 内联执行），或链接 `rts2800_fpu32_fast_supplement.lib` 并将除法例程搬运至 `.TI.ramfunc`。
+   - **已落地：消除采样层 8 路 8 Hz 冗余滤波与控制层重复标定乘加**：[APP/adc_sample.c](../APP/adc_sample.c) 已取消 IIR 滤波并改用局部变量减少 `volatile` 反复访存，各控制模块直接读取 `ActualValue`（改写后最新耗时待复测）。
+   - **待评估：消除 `vInvRef / vBusEff` 跨区调用 Flash 除法**：在代码中使用 FPU32 快速倒数估算指令（`__einvf32` + 一步牛顿迭代，纯 RAM 内联执行），或链接 `rts2800_fpu32_fast_supplement.lib` 并将除法例程搬运至 `.TI.ramfunc`。
 
 ---
 

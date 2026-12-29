@@ -37,8 +37,8 @@ Err   故障状态预留，尚未接入
 
 | 中断入口 | 触发与周期 | 当前操作 |
 | --- | --- | --- |
-| `ADC_SEQ1_IRQn()` | ePWM1 零点每 3 周期 SOCA（`SOCAPRD = ET_3RD`）→ SEQ1 → PIE 1.1，50 kHz | 读取 Pair 0/1（`V_in`、`I_in`、`V_75`、`I_L`）原始码、换算引脚电压、滤波并计算实际值；闭环使能时按模式执行两级解耦闭环（5 kHz `V_75` 中环 + 50 kHz `I_L` 内环与占空比前馈）或单 Boost 电感电流环（50 kHz）并更新 ePWM1 占空比；复位 SEQ1、清标志、应答 PIE |
-| `ADC_SEQ2_IRQn()` | ePWM3 峰值 SOCB → SEQ2 → PIE 1.2，50 kHz | 读取 Pair 2/3（`V_400`、`V_out`、`I_L_inv`、`I_L_out`）原始码并换算滤波；累加 500 拍整周期 `V_400` 均值供 Timer1 外外环使用；逆变闭环使能时执行 50 kHz QPR 电压外环 + 电流/电压/母线前馈 + P 电流内环并更新 ePWM3/4（默认关闭），未使能时沿用 `Inverter_Step()` 逐点查表更新并检测逆变桥 OST；复位 SEQ2、清标志、应答 PIE |
+| `ADC_SEQ1_IRQn()` | ePWM1 零点每 3 周期 SOCA（`SOCAPRD = ET_3RD`）→ SEQ1 → PIE 1.1，50 kHz | 读取 Pair 0/1（`V_in`、`I_in`、`V_75`、`I_L`）原始码、换算引脚电压并计算瞬时实际值；闭环使能时按模式执行两级解耦闭环（5 kHz `V_75` 中环 + 50 kHz `I_L` 内环与占空比前馈）或单 Boost 电感电流环（50 kHz）并更新 ePWM1 占空比；复位 SEQ1、清标志、应答 PIE |
+| `ADC_SEQ2_IRQn()` | ePWM3 峰值 SOCB → SEQ2 → PIE 1.2，50 kHz | 读取 Pair 2/3（`V_400`、`V_out`、`I_L_inv`、`I_L_out`）原始码、换算引脚电压并计算瞬时实际值；累加 500 拍整周期 `V_400` 均值供 Timer1 外外环使用；逆变闭环使能时执行 50 kHz QPR 电压外环 + 电流/电压/母线前馈 + P 电流内环并更新 ePWM3/4（默认关闭），未使能时沿用 `Inverter_Step()` 逐点查表更新并检测逆变桥 OST；复位 SEQ2、清标志、应答 PIE |
 | `PowerApp_Timer1_IRQn()` | CPU Timer1 → INT13，5 ms | 调度整机状态机、执行 `V_400` 慢速修正外外环微调 `V75Ref`（钳位 70～80 V）、清除 Timer1 标志，检查已启动级的 OST，尚未接入采样保护 |
 
 ### ADC 同步采样对与通道映射
@@ -52,7 +52,7 @@ ADC 工作在双排序器独立运行（`SEQ_CASC = 0`）、同步采样模式�
 | **Pair 2** | `A2 = V_400` | `B2 = V_out` | 高压双电压 | SEQ2 · `CONV08` → `ADCRESULT8` / `ADCRESULT9` | **省周期关键**：逆变侧一次转换同时拿到母线前馈与输出电压反馈，零时间差；DC-DC 侧也可共用该对读 `V_400` |
 | **Pair 3** | `A3 = I_L_inv` | `B3 = I_L_out` | 逆变 LCL 双电流 | SEQ2 · `CONV09` → `ADCRESULT10` / `ADCRESULT11` | 严格同步锁存，直接做差得电容电流 `i_C = I_L_inv - I_L_out` 做有源阻尼 |
 
-在 CCS 中可查看 `adc_sample` 各物理通道的 `Raw`、`Voltage`、`FilteredVoltage` 和 `ActualValue`。引脚电压按 3.0 V / 4095 换算，一阶 IIR 系数为 0.001，各通道默认 `Gain = 1.0f`、`Offset = 0.0f`（传感器标定系数待实测填入）。原模板 `adc_isr()` 与 `Timer1_IRQn()` 已移除。
+在 CCS 中可查看 `adc_sample` 各物理通道的 `Raw`、`Voltage` 和 `ActualValue`。引脚电压按 3.0 V / 4095 换算，各通道直接按 `ActualValue = Gain * Voltage + Offset` 输出瞬时物理量（滤波/平均处理由各控制模块按需执行）；默认 `Gain = 1.0f`、`Offset = 0.0f`（传感器标定系数待实测填入）。原模板 `adc_isr()` 与 `Timer1_IRQn()` 已移除。
 
 ## 软件架构
 
@@ -65,7 +65,7 @@ main.c                       程序入口
    ├─ APP/inverter_control.c 逆变双闭环控制（50 Hz 离网 QPR 电压外环 + 多路前馈 + P 电流内环，默认关闭，由 ADC SEQ2 中断调度）
    ├─ APP/power_state.c  整机五态调度、软启动模式选择和正常停机，Err 留空
    ├─ APP/adc.c              SEQ1/SEQ2 双排序器配置和独立采样中断入口
-   │  └─ APP/adc_sample.c    八路原始码读取、引脚电压换算、一阶滤波与物理量映射
+   │  └─ APP/adc_sample.c    八路原始码读取、引脚电压换算与瞬时物理量映射
    └─ APP/timer1.c           Timer1 配置和慢速中断入口
 APP/epwm.c                   底层 ePWM 外设配置
 APP/APP_Libraries/           模块头文件与句柄定义
@@ -140,11 +140,11 @@ PowerApp_Timer1_IRQn()  每 5 ms
 └─ DCDCControl_SlowStep()   V_400 整周期均值就绪且外外环使能时微调 V75Ref（钳位 70～80 V）
 
 ADC_SEQ1_IRQn()  50 kHz（ePWM1 零点每 3 周期 SOCA）
-├─ adc_sample               更新 Pair 0/1（V_in、I_in、V_75、I_L）：读取原始码 → 换算引脚电压 → 更新滤波值 → 线性换算实际值
+├─ adc_sample               更新 Pair 0/1（V_in、I_in、V_75、I_L）：读取原始码 → 换算引脚电压 → 线性换算瞬时实际值
 └─ dcdc_control_controller  State.Enable 为 1 时按 Loop.ControlMode 执行 5 kHz V_75 中环 + 50 kHz I_L 内环（含占空比前馈）或单电流环，经 EPWM1_SetDuty() 更新 ePWM1
 
 ADC_SEQ2_IRQn()  50 kHz（ePWM3 峰值 SOCB）
-├─ adc_sample                   更新 Pair 2/3（V_400、V_out、I_L_inv、I_L_out）：读取原始码 → 换算引脚电压 → 更新滤波值 → 线性换算实际值
+├─ adc_sample                   更新 Pair 2/3（V_400、V_out、I_L_inv、I_L_out）：读取原始码 → 换算引脚电压 → 线性换算瞬时实际值
 ├─ dcdc_control_controller      经 DCDCControl_AccumV400() 累加 500 拍瞬时 V_400 求均值（滤除 100 Hz 纹波）
 ├─ inverter_control_controller  State.Enable 为 1 时执行 50 kHz QPR 电压外环 + 输出电流前馈 + P 电流内环 + 输出电压/母线前馈，经 Inverter_SetModulation() 更新 ePWM3/4
 └─ inverter_controller          State.Enable 为 0 时逆变器启动后经 Inverter_Step() 读取幅值和正弦表，推进索引，更新 ePWM3/4 并检测逆变桥 OST
@@ -178,7 +178,7 @@ Timer1 和 ADC SEQ2 中断访问同一个 `inverter_controller`，全工程不�
 | 逆变双闭环 | `State.Enable`、`State.AmplitudeScale`、`State.VRef` | 闭环使能标志、参考正弦幅值比例（0～1）、本拍 50 Hz 正弦电压瞬时参考（默认目标峰值 311.127 V，对应 220 Vrms） |
 | 逆变双闭环 | `State.QPROut`、`State.IRef`、`State.Modulation` | QPR 电压外环输出、叠加 `I_L_out` 前馈后的电感电流给定、叠加 `V_out` 并除以 `V_400` 限幅后的归一化调制度 `m`（当前增益与限幅均为占位值，待整定） |
 
-**ADC 采样**按物理量保存八份独立的 `ADCSampleChannel`：`V_in`（A0）、`I_in`（B0）、`V_75`（A1）、`I_L`（B1）、`V_400`（A2）、`V_out`（B2）、`I_L_inv`（A3）、`I_L_out`（B3）。以 `V_in` 为例，CCS 中查看 `adc_sample.V_in.Raw`（12 位原始码）、`adc_sample.V_in.Voltage`（引脚电压）和 `adc_sample.V_in.FilteredVoltage`（滤波后电压）。每路独立计算 `ActualValue = Gain * FilteredVoltage + Offset`。默认输出仍为引脚电压（V），配置传感器标定参数后可通过 `GetADCSampleHandle()->V_400.ActualValue` 等方式读取对应物理量；逆变侧 `I_L_inv` 与 `I_L_out` 严格同步锁存，可直接做差计算 LCL 电容电流 `i_C = I_L_inv - I_L_out`。
+**ADC 采样**按物理量保存八份独立的 `ADCSampleChannel`：`V_in`（A0）、`I_in`（B0）、`V_75`（A1）、`I_L`（B1）、`V_400`（A2）、`V_out`（B2）、`I_L_inv`（A3）、`I_L_out`（B3）。以 `V_in` 为例，CCS 中查看 `adc_sample.V_in.Raw`（12 位原始码）、`adc_sample.V_in.Voltage`（引脚电压）和 `adc_sample.V_in.ActualValue`（瞬时实际值）。每路独立计算 `ActualValue = Gain * Voltage + Offset`，采样层不做低通滤波，各控制模块直接读取 `ActualValue` 并按需做滤波或平均。默认输出仍为引脚电压（V），配置传感器标定参数后可通过 `GetADCSampleHandle()->V_400.ActualValue` 等方式读取对应物理量；逆变侧 `I_L_inv` 与 `I_L_out` 严格同步锁存，可直接做差计算 LCL 电容电流 `i_C = I_L_inv - I_L_out`。
 
 ### 其他调试与算法对象
 

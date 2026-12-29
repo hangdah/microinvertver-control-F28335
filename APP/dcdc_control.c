@@ -141,9 +141,9 @@ void DCDCControl_Init(DCDCControlController *p)
 void DCDCControl_Enable(DCDCControlController *p)
 {
     volatile ADCSample *adc = GetADCSampleHandle();
-    float vIn = adc->V_in.Gain * adc->V_in.Voltage + adc->V_in.Offset;
-    float v75 = adc->V_75.Gain * adc->V_75.Voltage + adc->V_75.Offset;
-    float iL = adc->I_L.Gain * adc->I_L.Voltage + adc->I_L.Offset;
+    float vIn = adc->V_in.ActualValue;
+    float v75 = adc->V_75.ActualValue;
+    float iL = adc->I_L.ActualValue;
     float dff = DCDCControl_CalcDutyFF(p, vIn, v75);
     float currDuty = DCDCControl_Clamp(GetEPWM1DriveHandle()->PWM.Duty,
                                        p->Loop.ILoop.OutMin, p->Loop.ILoop.OutMax);
@@ -225,7 +225,7 @@ void DCDCControl_DisableV400Loop(DCDCControlController *p)
 /**
  * @brief 每 20 us 在 SEQ1 中断内执行 V_75 中环（5 kHz）+ I_L 内环（50 kHz + 占空比前馈）或单电流环。
  * @param[in,out] p DC-DC 闭环句柄，更新反馈、中环/内环状态、限流标志与合成占空比。
- * @param[in] adc 采样句柄，读取本拍 SEQ1 Pair 0/1 同步锁存的 V_in、V_75 与 I_L。
+ * @param[in] adc 采样句柄，读取本拍 ADCSample_ProcessSeq1 已换算的 V_in、V_75 与 I_L 实际值。
  * @return 无。
  */
 void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc)
@@ -241,10 +241,12 @@ void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc)
         return;
     }
 
-    // 直接使用本拍 SEQ1 Pair 0/1 同步锁存的瞬时值，零跨中断延迟且规避 8 Hz 滤波滞后。
-    vIn = adc->V_in.Gain * adc->V_in.Voltage + adc->V_in.Offset;
-    v75 = adc->V_75.Gain * adc->V_75.Voltage + adc->V_75.Offset;
-    iL = adc->I_L.Gain * adc->I_L.Voltage + adc->I_L.Offset;
+    // 1. 直接读取 ADCSample_ProcessSeq1 已换算的本拍瞬时实际值。
+    vIn = adc->V_in.ActualValue;
+    v75 = adc->V_75.ActualValue;
+    iL = adc->I_L.ActualValue;
+
+    // 2. 预留控制侧滤波/平滑处理位置（当前 V_75 中环下方已做 10 拍平均，如需对 V_in/V_75/I_L 额外滤波可在此处添加）。
 
     p->State.VIn = vIn;
     p->State.IL = iL;
@@ -297,12 +299,16 @@ void DCDCControl_UpdatePWM(DCDCControlController *p)
 /**
  * @brief 每 20 us 在 SEQ2 中断内累加瞬时 V_400，满整周期拍数后计算无 100 Hz 纹波均值并置位就绪标志。
  * @param[in,out] p DC-DC 闭环句柄，累加 V400Sum 并在计满 V400AvgSamples 后刷新 V400Avg 与 V400AvgReady。
- * @param[in] adc 采样句柄，读取本拍 SEQ2 Pair 2 同步锁存的 V_400。
+ * @param[in] adc 采样句柄，读取本拍 ADCSample_ProcessSeq2 已换算的 V_400 实际值。
  * @return 无。
  */
 void DCDCControl_AccumV400(DCDCControlController *p, volatile ADCSample *adc)
 {
-    p->State.V400Sum += adc->V_400.Gain * adc->V_400.Voltage + adc->V_400.Offset;
+    float v400 = adc->V_400.ActualValue;
+
+    // 预留控制侧滤波处理位置（下方已执行整周期 500 拍算术平均滤除 100 Hz 纹波）。
+
+    p->State.V400Sum += v400;
     if (++p->State.V400Count >= p->Loop.V400AvgSamples)
     {
         p->State.V400Count = 0U;
