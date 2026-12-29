@@ -1,6 +1,6 @@
 /**
  * @file    power_state.c
- * @brief   5 ms 整机五态调度状态机（开环软启动、单电流环/双闭环软启动、直接启动与停机联锁）。
+ * @brief   5 ms 整机五态调度状态机（开环软启动、方案一两级解耦/单电流环闭环软启动、直接启动与停机联锁）。
  * @author  dah
  */
 
@@ -39,7 +39,7 @@ MicroinverterStateMController *GetMicroinverterStateMHandle(void)
 }
 
 /**
- * @brief 初始化三级启动参数，默认开环软启动并等待手动许可。
+ * @brief 初始化三级启动参数，默认配置为闭环软启动并等待手动运行许可。
  * @param[out] p 整机句柄，计算各级每拍增量，根据 ePWM2 目标周期确定 LLC 斜坡范围并设置为 Init。
  * @return 无。
  */
@@ -50,7 +50,7 @@ void Microinverter_StateM_Init(MicroinverterStateMController *p)
 
     // 此时中断尚未开放，清除上次调试留下的给定和计数。
     memset(p, 0, sizeof(*p));
-    p->Config.RiseMode = RISE_CLOSED_LOOP;           // RISE_CLOSED_LOOP 支持单电流环与最简双闭环软启动，RISE_DIRECT 跳过斜坡
+    p->Config.RiseMode = RISE_CLOSED_LOOP;          // RISE_CLOSED_LOOP 支持单电流环与方案一两级解耦闭环软启动
     p->Config.WaitTicks = 300U;                     // 连续等待 1.5 s
     p->Config.RampTicks[RISE_BOOST] = 200U;         // Boost 软启动 1 s
     p->Config.RampTicks[RISE_LLC] = 100U;           // LLC 软启动 0.5 s
@@ -66,7 +66,7 @@ void Microinverter_StateM_Init(MicroinverterStateMController *p)
         p->Config.RampStep[i] = 1.0f / (float)p->Config.RampTicks[i];
     }
 
-    p->State.RunEnable = 1U;                       // 手动置 1 后才开始等待计时
+    p->State.RunEnable = 0U;                        // 手动置 1 后才开始等待计时
     p->State.StateM = MICRO_STATE_INIT;
 }
 
@@ -150,7 +150,7 @@ static void StateMDisableAll(MicroinverterStateMController *p)
         p->State.Ref[i] = 0.0f;
     }
     p->State.BoostIRefStart = 0.0f;
-    p->State.BoostVRefStart = 0.0f;
+    p->State.BoostV75Start = 0.0f;
 }
 
 /**
@@ -279,7 +279,7 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 闭环软启动：单电流环模式下仅解封 Boost 并斜坡推升 State.IRef；双闭环模式下依次完成 Boost 双闭环母线斜坡、LLC 降频与逆变双闭环幅值斜坡后进 Run。
+ * @brief 闭环软启动：单电流环模式下仅解封 Boost 并斜坡推升 State.IRef；两级解耦闭环模式下按方案一依次完成 Boost 限流建 V_75（限流停坡）、LLC 降频建 V_400（限流停坡）、投入 V_400 外外环并平滑放开限流与逆变幅值斜坡后进 Run。
  * @param[in,out] p 整机句柄，按当前闭环模式推进各级启动进度、起始给定和运行状态。
  * @return 无。
  */
@@ -307,7 +307,7 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
                                  ? ((float)ticks * p->Config.RampStep[RISE_BOOST])
                                  : 1.0f;
 
-        // 从切入瞬时电流线性斜坡推升至 Config.IRefTarget（内环步进内执行 [IRefMin, IRefMax] 限幅）。
+        // 从切入瞬时电流线性斜坡推升至 Config.IRefTarget（内环步进内执行 [IRefMin, IRefLimit] 限幅）。
         dcdc->State.IRef = p->State.BoostIRefStart
                          + (dcdc->Config.IRefTarget - p->State.BoostIRefStart) * p->State.Ref[RISE_BOOST];
 
@@ -319,12 +319,18 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
         return;
     }
 
-    // 双闭环最简软启动：首拍解封 Boost 并切入 DC-DC 双闭环，随后依次推进 Boost、LLC 和逆变双闭环。
+    // 方案一（两级解耦）闭环软启动：首拍以收紧限流 IRefMaxSS 解封 Boost 并切入 V_75 + I_L 闭环。
     if ((step == RISE_BOOST) && (GetEPWM1DriveHandle()->State.Running == 0U))
     {
         EPWMDrive_Start(GetEPWM1DriveHandle());
         DCDCControl_Enable(dcdc);
-        p->State.BoostVRefStart = dcdc->State.VRef;
+        p->State.BoostV75Start = dcdc->State.V75Ref;
+        return;
+    }
+
+    // Boost 建 V_75 与 LLC 降频建 V_400 阶段若触及软启动限流，暂停推进斜坡/降频以防积分饱和过冲。
+    if (((step == RISE_BOOST) || (step == RISE_LLC)) && (dcdc->State.ILimitActive != 0U))
+    {
         return;
     }
 
@@ -336,14 +342,14 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
     switch (step)
     {
         case RISE_BOOST:
-            // 从切入瞬时母线电压线性斜坡推升至 Config.VRefTarget（400 V）。
-            dcdc->State.VRef = p->State.BoostVRefStart
-                             + (dcdc->Config.VRefTarget - p->State.BoostVRefStart) * p->State.Ref[RISE_BOOST];
+            // 从切入瞬时 V_75 线性斜坡推升至 Config.V75Target（75 V），期间 V_400 外外环保持关闭。
+            dcdc->State.V75Ref = p->State.BoostV75Start
+                               + (dcdc->Config.V75Target - p->State.BoostV75Start) * p->State.Ref[RISE_BOOST];
             break;
 
         case RISE_LLC:
         {
-            // LLC 维持倍频启动并按进度降频至目标周期。
+            // 保持 Boost 稳住 V_75，LLC 从倍频 600 kHz 平滑降频至目标 300 kHz 给 400 V 副边充电。
             Uint16 period = p->Config.LLCStartTBPRD
                           + (Uint16)(p->Config.LLCDeltaTBPRD * p->State.Ref[RISE_LLC] + 0.5f);
             EPWM2_SetPeriod(period);
@@ -351,7 +357,9 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
         }
 
         case RISE_INVERTER:
-            // 逆变双闭环参考正弦幅值按进度从 0 线性恢复到 1.0。
+            // 逆变幅值从 0 线性升至 1.0，同时将 Boost 限流上限由 IRefMaxSS 平滑放开至额定 IRefMax。
+            dcdc->State.IRefLimit = dcdc->Loop.IRefMaxSS
+                                  + (dcdc->Loop.IRefMax - dcdc->Loop.IRefMaxSS) * p->State.Ref[RISE_INVERTER];
             GetInverterControlHandle()->State.AmplitudeScale = p->State.Ref[RISE_INVERTER];
             break;
     }
@@ -364,13 +372,13 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
     p->State.StepTicks = 0U;
     if (step == RISE_BOOST)
     {
-        // Boost 阶段结束后解封 LLC，下一拍开始倍频降频斜坡。
+        // V_75 斜坡到位后解封 LLC，下一拍开始倍频降频充电。
         EPWMDrive_Start(GetEPWM2DriveHandle());
         p->State.RiseStep = RISE_LLC;
     }
     else if (step == RISE_LLC)
     {
-        // LLC 到达目标周期后解封逆变桥并使能逆变双闭环，同步未就绪时联动停机。
+        // LLC 到达谐振目标后校验同步并解封逆变桥，使能逆变双闭环并无扰投入 V_400 慢速修正外外环。
         if (Inverter_Start(GetInverterHandle()) == 0U)
         {
             p->State.RunEnable = 0U;
@@ -379,6 +387,7 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
             return;
         }
         InverterControl_Enable(GetInverterControlHandle());
+        DCDCControl_EnableV400Loop(dcdc);
         p->State.RiseStep = RISE_INVERTER;
     }
     else

@@ -70,7 +70,7 @@ void ADC_Init(void)
 }
 
 /**
- * @brief SEQ1 中断（ePWM1 零点 SOCA，SOCAPRD = ET_3RD，50 kHz），更新 Pair 0/1 采样数据，按闭环使能与生效模式执行 DC-DC 双闭环或单电流环并更新 ePWM1 比较值。
+ * @brief SEQ1 中断（ePWM1 零点 SOCA，SOCAPRD = ET_3RD，50 kHz），更新 Pair 0/1 采样数据，按闭环使能与生效模式执行 V_75 中环 + I_L 内环（含占空比前馈）或单电流环并更新 ePWM1 比较值。
  * @return 无。
  */
 #pragma CODE_SECTION(ADC_SEQ1_IRQn, ".TI.ramfunc")
@@ -82,7 +82,7 @@ interrupt void ADC_SEQ1_IRQn(void)
     // 1. 读取 SEQ1 四路结果（V_in、I_in、V_75、I_L），换算引脚电压、滤波并计算实际值。
     ADCSample_ProcessSeq1(p);
 
-    // 2. DC-DC 快速控制环计算：双闭环时外环分频、内环每拍执行；单电流环时旁路外环；未使能时直接返回。
+    // 2. DC-DC 快速环计算：两级解耦闭环时 5 kHz V_75 中环 + 50 kHz I_L 内环与前馈；单电流环时旁路中环；未使能时直接返回。
     DCDCControl_Step(GetDCDCControlHandle(), p);
 
     // 3. 更新 DC-DC PWM 比较值：仅闭环使能时写 ePWM1，开环/直接启动期间由状态机管理占空比。
@@ -98,7 +98,7 @@ interrupt void ADC_SEQ1_IRQn(void)
 }
 
 /**
- * @brief SEQ2 中断（ePWM3 峰值 SOCB，50 kHz），更新 Pair 2/3 采样数据，按闭环使能执行逆变双闭环或原开环查表步进。
+ * @brief SEQ2 中断（ePWM3 峰值 SOCB，50 kHz），更新 Pair 2/3 采样数据，累加整周期 V_400 均值，并按闭环使能执行逆变双闭环或原开环查表步进。
  * @return 无。
  */
 #pragma CODE_SECTION(ADC_SEQ2_IRQn, ".TI.ramfunc")
@@ -111,7 +111,10 @@ interrupt void ADC_SEQ2_IRQn(void)
     // 1. 读取 SEQ2 四路结果（V_400、V_out、I_L_inv、I_L_out），换算引脚电压、滤波并计算实际值。
     ADCSample_ProcessSeq2(p);
 
-    // 2. 逆变侧 50 kHz 控制：闭环使能时执行 QPR+P 双环并更新 ePWM3/4，未使能时保持原开环查表步进。
+    // 2. 累加瞬时 V_400，满整周期拍数后输出无 100 Hz 纹波均值，供 Timer1 慢速外外环消费。
+    DCDCControl_AccumV400(GetDCDCControlHandle(), p);
+
+    // 3. 逆变侧 50 kHz 控制：闭环使能时执行 QPR+P 双环并更新 ePWM3/4，未使能时保持原开环查表步进。
     if (invCtrl->State.Enable != 0U)
     {
         InverterControl_Step(invCtrl, p);
@@ -122,11 +125,11 @@ interrupt void ADC_SEQ2_IRQn(void)
         Inverter_Step(GetInverterHandle());
     }
 
-    // 3. 复位 SEQ2，确保下次从 CONV08 和 ADCRESULT8 开始。
+    // 4. 复位 SEQ2，确保下次从 CONV08 和 ADCRESULT8 开始。
     AdcRegs.ADCTRL2.bit.RST_SEQ2 = 1;
     AdcRegs.ADCST.bit.INT_SEQ2_CLR = 1;
 
-    // 4. 应答 PIE 第 1 组中断。
+    // 5. 应答 PIE 第 1 组中断。
     PieCtrlRegs.PIEACK.all = PIEACK_GROUP1;
     LED2_OFF;
 }

@@ -6,6 +6,7 @@
 
 #include "timer1.h"
 #include "power_state.h"
+#include "dcdc_control.h"
 
 // 初始化 CPU Timer1，等待应用层统一启动。
 void Timer1_Init(float Freq, float Period)          // Freq: CPU 时钟频率，单位是 MHz; Period: 定时器周期，单位是 μs
@@ -45,8 +46,8 @@ void Timer1_Freeze(void)
 }
 
 /**
- * @brief 每 5 ms 调度整机状态，最后清除中断标志。
- * @note  无参数和返回值，通过整机句柄更新运行状态。
+ * @brief 每 5 ms 调度整机状态机与 V_400 慢速修正外外环，最后清除中断标志。
+ * @return 无。
  */
 #pragma CODE_SECTION(PowerApp_Timer1_IRQn, ".TI.ramfunc")
 interrupt void PowerApp_Timer1_IRQn(void)
@@ -54,7 +55,8 @@ interrupt void PowerApp_Timer1_IRQn(void)
     // 1. 系统状态机
     Microinverter_StateM(GetMicroinverterStateMHandle());
 
-    // 2. 慢速控制环计算
+    // 2. 慢速控制环计算：V_400 整周期均值就绪且外外环使能时微调 V_75 参考并钳位在安全窗口内。
+    DCDCControl_SlowStep(GetDCDCControlHandle());
 
     // 3. MPPT 算法
 

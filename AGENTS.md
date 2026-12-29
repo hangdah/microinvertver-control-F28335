@@ -4,7 +4,7 @@
 
 - 默认使用中文交流。目标是将本工程改造为 TMS320F28335 的 **Boost + LLC + Inverter 整机闭环控制工程**，目标和待确认信息见 `README.md`。
 - 当前主流程为初始化和中断框架。四路 ePWM 时基运行，OST 封锁全部功率输出，不启用任何 ePWM 中断（PIE Group 3 未使用），关闭逆变器自动启动，前台任务留空。
-- 当前挂载 `ADC_SEQ1_IRQn()`（ePWM1 零点每 3 周期 SOCA 触发 SEQ1，50 kHz）、`ADC_SEQ2_IRQn()`（ePWM3 峰值 SOCB 触发 SEQ2，50 kHz）和 `PowerApp_Timer1_IRQn()`（5 ms）。SEQ1 中断已挂载 DC-DC 闭环模块（`dcdc_control.c/.h`，支持 400 V 电压外环 + Boost 电流内环双闭环及单 Boost 电感电流环，默认关闭；`RISE_CLOSED_LOOP` 已接入单电流环软启动，双闭环软启动预留）；SEQ2 中断已挂载逆变双闭环模块（`inverter_control.c/.h`，QPR + P + 多路前馈，默认关闭，未使能时沿用原开环查表）；完整三级联调与软件保护尚未接入。整机联调和完整三级保护尚未完成，不能把代码构建描述为硬件验证。
+- 当前挂载 `ADC_SEQ1_IRQn()`（ePWM1 零点每 3 周期 SOCA 触发 SEQ1，50 kHz）、`ADC_SEQ2_IRQn()`（ePWM3 峰值 SOCB 触发 SEQ2，50 kHz）和 `PowerApp_Timer1_IRQn()`（5 ms）。SEQ1/SEQ2/Timer1 已挂载 DC-DC 两级解耦三层闭环模块（`dcdc_control.c/.h`，支持 50 kHz `I_L` 内环与占空比前馈 + 5 kHz `V_75` 中环 + 100 Hz 整周期平均 `V_400` 慢速修正外外环，以及单 Boost 电感电流环，默认关闭；`RISE_CLOSED_LOOP` 已接入方案一两级解耦软启动与单电流环软启动）；SEQ2 中断已挂载逆变双闭环模块（`inverter_control.c/.h`，QPR + P + 多路前馈，默认关闭，未使能时沿用原开环查表）；完整三级联调与软件保护尚未接入。整机联调和完整三级保护尚未完成，不能把代码构建描述为硬件验证。
 - 当前 `.project` 名称为 `dah_microinverter_version1`。`dah_boost_template` 是原模板名称，旧构建产物和配置中可能仍有残留。
 
 ## 整机闭环改造规则
@@ -19,6 +19,7 @@
 - 上电初始化期间保持各级功率输出关断。新增功率级时明确各级使能、启动斜坡、停机及故障联动关断；现有 `PWM_Disable()` 仅关断 ePWM1。
 - 修改 PWM、ADC、时钟、同步、Trip-Zone 或中断前确认上下文与用途，记录新增或修改的变量、参数和函数，并评估执行时间。
 - 保留原文件的编码和换行格式，应用层代码保持 UTF-8 无 BOM。MATLAB 图中的 title、xlabel、ylabel、legend 和其他文本使用英文。
+- 新增的 `.md` 文件统一放置在 `md/` 文件夹中。
 - 不擅自更换依赖、工具链或工程配置，不手改生成目录，不覆盖用户已有改动，不自动提交、推送或重置 Git。
 - 修改后检查 diff，简要报告涉及文件、行为变化和验证结果；无法编译或进行硬件验证时明确说明。
 

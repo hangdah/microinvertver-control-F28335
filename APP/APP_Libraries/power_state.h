@@ -21,7 +21,7 @@ typedef enum
 typedef enum
 {
     RISE_OPEN_LOOP = 0,                     // 开环，按时间推进三级斜坡
-    RISE_CLOSED_LOOP,                       // 闭环软启动（支持单 Boost 电流环及最简双闭环三级软启动）
+    RISE_CLOSED_LOOP,                       // 闭环软启动（支持单 Boost 电流环及方案一两级解耦三层闭环软启动）
     RISE_DIRECT = 2                         // 等待结束后按目标值直接启动三级
 } MicroinverterRiseMode;
 
@@ -54,7 +54,7 @@ typedef struct
     Uint16 StepTicks;
     float Ref[RISE_STEP_COUNT];             // 各级软启动进度，范围 0～1
     float BoostIRefStart;                   // 单电流环闭环软启动切入瞬间的起始电感电流给定，A
-    float BoostVRefStart;                   // 双闭环软启动切入瞬间的起始母线电压给定，V
+    float BoostV75Start;                    // 两级解耦闭环软启动切入瞬间的起始 V_75 电压给定，V
 } MicroinverterStateMRunState;
 
 typedef struct
