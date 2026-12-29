@@ -33,7 +33,7 @@ void PowerApp_Init(void);
 void PowerApp_Start(void);
 
 /**
- * @brief                    预留整机后台任务。
+ * @brief                    执行 5 ms 后台非实时任务（矩阵键盘扫描与 LED3～LED5 状态指示）。
  * @return                   无。
  * @note                     在主循环中持续调用，不执行闭环控制或逐点生成 SPWM。
  */

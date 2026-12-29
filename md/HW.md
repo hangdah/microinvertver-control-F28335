@@ -3,7 +3,7 @@
 本文档基于当前工程源码与底层外设配置，整理 TMS320F28335 微型逆变器（**Boost + LLC + 单相全桥逆变 + LCL 滤波**）的主控资源、三级功率拓扑、PWM/ADC/保护引脚映射及待实测确认的硬件参数。
 
 > **关联文档**：软件架构、ADC 采样触发、中断、控制与软启动设计见 [Control.md](./Control.md)；实验测试记录见 [Test_Result.md](./Test_Result.md)。
-> **对应源码**：[main.c](../main.c)、[APP/power_app.c](../APP/power_app.c)、[APP/epwm.c](../APP/epwm.c)、[APP/dcdc_drive.c](../APP/dcdc_drive.c)、[APP/inverter_drive.c](../APP/inverter_drive.c)、[APP/adc.c](../APP/adc.c)、[APP/adc_sample.c](../APP/adc_sample.c)、[APP/led.c](../APP/led.c)、[DSP2833x_Libraries/DSP2833x_SysCtrl.c](../DSP2833x_Libraries/DSP2833x_SysCtrl.c)、[DSP2833x_Libraries/DSP2833x_EPwm.c](../DSP2833x_Libraries/DSP2833x_EPwm.c)。
+> **对应源码**：[main.c](../main.c)、[APP/power_app.c](../APP/power_app.c)、[APP/epwm.c](../APP/epwm.c)、[APP/dcdc_drive.c](../APP/dcdc_drive.c)、[APP/inverter_drive.c](../APP/inverter_drive.c)、[APP/adc.c](../APP/adc.c)、[APP/adc_sample.c](../APP/adc_sample.c)、[APP/led.c](../APP/led.c)、[APP/key.c](../APP/key.c)、[DSP2833x_Libraries/DSP2833x_SysCtrl.c](../DSP2833x_Libraries/DSP2833x_SysCtrl.c)、[DSP2833x_Libraries/DSP2833x_EPwm.c](../DSP2833x_Libraries/DSP2833x_EPwm.c)。
 
 ---
 
@@ -91,13 +91,14 @@ flowchart LR
 | **ePWM3** | `GPIO4` (`EPWM3A`) / `GPIO5` (`EPWM3B`) | 逆变 A 桥臂 `HA`（上管） / `LA`（下管）（50 kHz，死区 0.3 μs） | **已启用**（上电 OST 封锁） |
 | **ePWM4** | `GPIO6` (`EPWM4A`) / `GPIO7` (`EPWM4B`) | 逆变 B 桥臂 `LB`（下管） / `HB`（上管）（50 kHz 反相 180°，死区 0.3 μs） | **已启用**（上电 OST 封锁） |
 | **ADC** | `ADCINA0`～`A3`、`ADCINB0`～`B3` | 8 路模拟采样通道（0～3.0 V，双排序器同步采样） | **已启用**（双 50 kHz 错峰） |
-| **Trip-Zone** | `TZ1`（默认复用 `GPIO12`，低有效异步输入） | 四路 ePWM 均已使能 `TZSEL.OSHT1`，触发时强制全部 8 路 PWM 拉低（`TZ_FORCE_LO`） | **软件 OST 已启用**；外部 `InitTzGpio()` 未在主流程调用，外部硬件故障输入通路待实测 |
-| **CPU Timer1** | 片内定时器 | 5 ms 周期中断（CPU `INT13`），驱动整机状态机 | **已启用**（200 Hz） |
-| **板载 LED** | `GPIO68` (`LED1`)、`GPIO67` (`LED2`)、`GPIO66`～`64` (`LED3`～`5`)、`GPIO10`～`11` (`LED6`～`7`) | 低电平点亮；当前 `LED1`/`LED2` 用于示波器打点测量 SEQ1/SEQ2 中断耗时 | **已启用**（`LED_Init()`） |
+| **Trip-Zone** | 软件 OST（未使用外部 `TZ1` 引脚） | 四路 ePWM 均配置 `TZCTL.TZA/TZB = TZ_FORCE_LO`，通过软件写 `TZFRC.OST` / `TZCLR.OST` 封锁与解封全部 8 路 PWM | **软件 OST 已启用**；未调用 `InitTzGpio()`，`GPIO12` 保持通用输入用作键盘 `KEY_H1` |
+| **CPU Timer1** | 片内定时器 | 5 ms 周期中断（CPU `INT13`），驱动整机状态机并向后台发布 5 ms 节拍 | **已启用**（200 Hz） |
+| **3×3 矩阵键盘** | 扫描输出 `GPIO48`～`50`（`L1`～`L3`）；上拉输入 `GPIO12`～`14`（`H1`～`H3`） | 后台 5 ms 非阻塞扫描与消抖（[APP/key.c](../APP/key.c)）：`KEY1` 启动、`KEY2` 硬件急停并锁定在 `ERR`、`KEY3` 复位回 `INIT` 重校零偏 | **已启用**（`Key_Init()`） |
+| **板载 LED** | `GPIO68` (`LED1`)、`GPIO67` (`LED2`)、`GPIO66`～`64` (`LED3`～`5`)、`GPIO10`～`11` (`LED6`～`7`) | 低电平点亮；`LED1`/`LED2` 测 SEQ1/SEQ2 中断耗时；`LED3` 指示待机/校准、`LED4` 指示软启动/运行、`LED5` 指示急停锁定/故障 | **已启用**（`LED_Init()`） |
 | **预留 ePWM5/6** | `GPIO8`～`11` | 底层保留 `EPWM5_Init()` / `EPWM6_Init()`；注意 `GPIO10/11` 当前已配置为 `LED6/LED7` | 主流程未启用 |
 | **预留外部 DAC** | `SPI-A` + `GPIO26` (LOAD) | 驱动片外 8 位 4 通道 DAC 芯片 `TLV5620`（[APP/dac.c](../APP/dac.c)） | 主流程未启用 |
 | **预留串口 SCI-A** | `GPIO35` (TX) / `GPIO36` (RX) | 轮询串口调试输出（[APP/sci.c](../APP/sci.c)） | 主流程未启用 |
-| **预留外部中断** | `GPIO12` (`XINT1`) / `GPIO13` (`XINT2`)、`GPIO48` | 按键外部中断（[APP/exit.c](../APP/exit.c)）；**注意 `GPIO12` 与 `TZ1` 复用** | 主流程未启用 |
+| **预留外部中断** | `GPIO12` (`XINT1`) / `GPIO13` (`XINT2`)、`GPIO48` | 旧模板按键外部中断（[APP/exit.c](../APP/exit.c)）；与已启用的矩阵键盘共用引脚 | 主流程未启用 |
 | **预留 Timer0** | 片内定时器 | `Timer0_Init()` / `Timer0_IRQn()`（[APP/timer0.c](../APP/timer0.c)） | 主流程未启用 |
 
 ---
@@ -106,7 +107,7 @@ flowchart LR
 
 1. **先锁存封锁、再切 GPIO 复用**：`EPWM1_Init()`、`EPWM2_Init()`、`Inverter_EPWM3_Init()`、`Inverter_EPWM4_Init()` 均先写入 `TZFRC.bit.OST = 1` 锁存全低封锁，再调用 `InitEPwmXGpio()` 将引脚交给 ePWM 外设，杜绝上电初始化瞬间毛刺。
 2. **启动前硬件封锁校验**：`PowerApp_Start()` 在启动全局时基 `TBCLKSYNC = 1` 前，强制检查四路 `TZFLG.bit.OST` 是否全部为 `1`，任一路未锁存则重新封锁并提前返回。
-3. **硬件 TZ1 通路现状**：四路 ePWM 内部均已配置 `TZSEL.bit.OSHT1 = TZ_ENABLE` 与 `TZCTL.TZA/TZB = TZ_FORCE_LO`（不使能 TZ 中断 `TZEINT = 0`），但 `InitTzGpio()`（配置 `GPIO12` 为异步 `TZ1` 输入）目前**尚未在 `PowerApp_Init()` 中调用**。接入硬件过流/过压比较器前需补齐 GPIO 复用配置并避开与 `XINT1` 的引脚冲突。
+3. **硬件 TZ1 与软件 OST 通路现状**：四路 ePWM 内部配置了 `TZCTL.TZA/TZB = TZ_FORCE_LO`（不使能 TZ 中断 `TZEINT = 0`），当前通过软件写入 `TZFRC.bit.OST` / `TZCLR.bit.OST` 实现封锁与解封；主流程未调用 `InitTzGpio()`，`GPAMUX1.bit.GPIO12 = 0` 时芯片内部未映射的 `TZ1` 默认保持高电平无效态，因此 `GPIO12` 可安全作为矩阵键盘读取线 `KEY_H1` 使用。未来若需接入外部硬件比较器 `TZ1` 封锁，再释放 `GPIO12` 或调整按键引脚。
 
 ---
 

@@ -8,6 +8,8 @@
 #include "power_state.h"
 #include "dcdc_control.h"
 
+static volatile Uint16 timer1_bg_tick = 0U;         // 5 ms 后台任务节拍标志，由中断置位、主循环消费。
+
 // 初始化 CPU Timer1，等待应用层统一启动。
 void Timer1_Init(float Freq, float Period)          // Freq: CPU 时钟频率，单位是 MHz; Period: 定时器周期，单位是 μs
 {
@@ -29,6 +31,7 @@ void Timer1_Init(float Freq, float Period)          // Freq: CPU 时钟频率，
 
     ConfigCpuTimer(&CpuTimer1, Freq, Period);       // 配置Timer1的计数周期
     CpuTimer1Regs.TCR.bit.TSS = 1;                  // 配置完成后仍保持停止状态
+    timer1_bg_tick = 0U;                            // 清零后台任务节拍标志
 
     IER |= M_INT13;                                 // 使能CPU INT13中断
 }
@@ -37,12 +40,27 @@ void Timer1_Start(void)
 {
     CpuTimer1Regs.TCR.bit.TSS = 1;                  // 启动前先停止Timer1
     CpuTimer1Regs.TCR.bit.TIF = 1;                  // 清除可能残留的Timer1中断标志
+    timer1_bg_tick = 0U;                            // 启动前清除旧的后台节拍标志
     CpuTimer1Regs.TCR.bit.TRB = 1;                  // 重新装载周期值并从头开始计数
     CpuTimer1Regs.TCR.bit.TSS = 0;                  // 启动Timer1计数
 }
 void Timer1_Freeze(void)
 {
     CpuTimer1Regs.TCR.bit.TSS = 1;                  // 停止并冻结Timer1计数器
+}
+
+/**
+ * @brief 消费一次由 Timer1 中断置位的 5 ms 后台节拍标志。
+ * @return 1 表示已到达新的 5 ms 节拍并完成清零，0 表示尚未到达。
+ */
+Uint16 Timer1_ConsumeTick(void)
+{
+    if (timer1_bg_tick == 0U)
+    {
+        return 0U;
+    }
+    timer1_bg_tick = 0U;
+    return 1U;
 }
 
 /**
@@ -60,7 +78,8 @@ interrupt void PowerApp_Timer1_IRQn(void)
 
     // 3. MPPT 算法
 
-    // 4. 其他周期性任务
+    // 4. 其他周期性任务：向后台主循环通知 5 ms 节拍（按键扫描与状态灯刷新在后台执行，不占用高频中断）。
+    timer1_bg_tick = 1U;
 
     // 5. 清除 Timer1 中断标志，CPU INT13 无需应答 PIE。
     CpuTimer1Regs.TCR.bit.TIF = 1;

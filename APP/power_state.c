@@ -73,13 +73,41 @@ void Microinverter_StateM_Init(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 每 5 ms 检查已启动级的 OST 和逆变桥运行标志，跳闸时撤销整机运行许可。
+ * @brief 每 5 ms 处理急停/复位请求、检查已启动级的 OST 和逆变桥运行标志，并调度当前状态。
  * @param[in,out] p 整机句柄，状态处理函数按需更新运行进度和下一状态。
  * @return 无。
  */
 #pragma CODE_SECTION(Microinverter_StateM, ".TI.ramfunc")
 void Microinverter_StateM(MicroinverterStateMController *p)
 {
+    // 1. 最高优先级响应急停请求：关闭全部闭环、封锁四路 PWM 并锁定在 ERR 态，禁止直接重开。
+    if (p->State.StopRequest != 0U)
+    {
+        p->State.StopRequest = 0U;
+        p->State.ResetRequest = 0U;
+        p->State.RunEnable = 0U;
+        StateMDisableAll(p);
+        p->State.WaitTicks = 0U;
+        p->State.StepTicks = 0U;
+        p->State.RiseStep = RISE_BOOST;
+        p->State.StateM = MICRO_STATE_ERR;
+        return;
+    }
+
+    // 2. 响应复位请求：先全封锁停机，清除急停锁定与零偏故障，回到 INIT 重新零偏校准后停在 WAIT。
+    if (p->State.ResetRequest != 0U)
+    {
+        p->State.ResetRequest = 0U;
+        p->State.RunEnable = 0U;
+        StateMDisableAll(p);
+        ADCSample_ZeroCalib_Init();
+        p->State.WaitTicks = 0U;
+        p->State.StepTicks = 0U;
+        p->State.RiseStep = RISE_BOOST;
+        p->State.StateM = MICRO_STATE_INIT;
+        return;
+    }
+
     // 未启动级的 OST 为正常封锁。已启动级跳闸时由 Rise 或 Run 联动停机，禁止继续解封。
     // 进入逆变阶段后，桥臂跳闸可能已由 SEQ2 中断中的逆变步进函数处理并清除 Running。
     if (((GetEPWM1DriveHandle()->State.Running != 0U) && (EPwm1Regs.TZFLG.bit.OST != 0U)) ||
@@ -110,6 +138,52 @@ void Microinverter_StateM(MicroinverterStateMController *p)
             StateMErr(p);
             break;
     }
+}
+
+/**
+ * @brief 启动请求（KEY1）：仅在就绪待机态（WAIT）下置位 RunEnable，避免运行或急停锁定态误触发。
+ * @param[in,out] p 整机句柄，读取当前状态与急停标志，满足条件时置位 RunEnable。
+ * @return 无。
+ */
+void Microinverter_StateM_RequestStart(MicroinverterStateMController *p)
+{
+    if ((p->State.StateM == MICRO_STATE_WAIT) &&
+        (p->State.StopRequest == 0U) &&
+        (p->State.ResetRequest == 0U))
+    {
+        p->State.RunEnable = 1U;
+    }
+}
+
+/**
+ * @brief 急停请求（KEY2）：立即在硬件层锁存四路 ePWM OST 封锁，并置位 StopRequest 交由状态机锁定在 ERR 态。
+ * @param[in,out] p 整机句柄，清零 RunEnable、ResetRequest 并置位 StopRequest。
+ * @return 无。
+ */
+void Microinverter_StateM_EmergencyStop(MicroinverterStateMController *p)
+{
+    // 先直接写四路硬件单次封锁寄存器，不等下一个 5 ms 节拍即刻拉低全部 8 路 PWM。
+    EALLOW;
+    EPwm1Regs.TZFRC.bit.OST = 1;
+    EPwm2Regs.TZFRC.bit.OST = 1;
+    EPwm3Regs.TZFRC.bit.OST = 1;
+    EPwm4Regs.TZFRC.bit.OST = 1;
+    EDIS;
+
+    p->State.RunEnable = 0U;
+    p->State.ResetRequest = 0U;
+    p->State.StopRequest = 1U;
+}
+
+/**
+ * @brief 复位请求（KEY3）：撤销运行许可并置位 ResetRequest，由状态机全封锁后回到 INIT 重校零偏并等待启动。
+ * @param[in,out] p 整机句柄，清零 RunEnable 并置位 ResetRequest。
+ * @return 无。
+ */
+void Microinverter_StateM_RequestReset(MicroinverterStateMController *p)
+{
+    p->State.RunEnable = 0U;
+    p->State.ResetRequest = 1U;
 }
 
 // 内部函数实现
@@ -531,11 +605,11 @@ static void StateMRun(MicroinverterStateMController *p)
 }
 
 /**
- * @brief 预留 Err 状态处理入口，当前不执行任何操作。
- * @param[in] p 整机句柄，暂未使用。
+ * @brief 急停/故障锁定态处理：始终保持 RunEnable 为 0 与四路封锁，仅响应 KEY3/ResetRequest 退出。
+ * @param[in,out] p 整机句柄，强制保持 RunEnable 为 0。
  * @return 无。
  */
 static void StateMErr(MicroinverterStateMController *p)
 {
-    (void)p;
+    p->State.RunEnable = 0U;
 }
