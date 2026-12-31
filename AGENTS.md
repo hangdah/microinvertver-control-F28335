@@ -23,6 +23,7 @@
 - 新增的 `.md` 文件统一放置在 `md/` 文件夹中。
 - 不擅自更换依赖、工具链或工程配置，不手改生成目录，不覆盖用户已有改动，不自动提交、推送或重置 Git。
 - 修改后检查 diff，简要报告涉及文件、行为变化和验证结果；无法编译或进行硬件验证时明确说明。
+- 每次修改代码后，在回复末尾给出一条简洁的 Git commit 名称建议（不自动执行提交）。
 
 ## Project Structure & Module Organization
 
@@ -81,4 +82,4 @@ For the three-stage conversion, verify each stage's waveform, polarity, dead tim
 
 ## Commit & Pull Request Guidelines
 
-When commits are explicitly requested, use concise imperative messages, for example `Fix EPWM SOCB trigger selection`. Keep commits scoped to one behavior. Pull requests should describe the control or peripheral impact, list changed modules, include build and hardware-test results, and call out modifications to linker, target, register, interrupt, ADC, or PWM configuration. Attach scope captures or CCS screenshots when waveform or timing behavior changes.
+When commits are explicitly requested, use concise imperative messages, for example `Fix EPWM SOCB trigger selection`. Keep commits scoped to one behavior. After every code modification, provide one concise suggested Git commit message at the end of the reply without committing automatically. Pull requests should describe the control or peripheral impact, list changed modules, include build and hardware-test results, and call out modifications to linker, target, register, interrupt, ADC, or PWM configuration. Attach scope captures or CCS screenshots when waveform or timing behavior changes.
