@@ -42,22 +42,22 @@ static DCDCControlController dcdc_control_controller =
     {0}
 };
 
-static float DCDCPI_Step(DCDCPI *pi, float error);
-static float DCDCPI_StepWithFF(DCDCPI *pi, float error, float ff);
+static float DCDCPI_Calculate(DCDCPI *pi, float error);
+static float DCDCPI_CalculateWithFF(DCDCPI *pi, float error, float ff);
 static float DCDCControl_CalcDutyFF(const DCDCControlController *p, float vIn, float v75);
 
-// 50 kHz（SEQ1/SEQ2）与 5 ms（Timer1）中断路径调用的函数均放入片内 RAM 运行。
+// SEQ1/SEQ2 与 5 ms Timer1 中断路径调用的函数均放入片内 RAM 运行。
 #pragma CODE_SECTION(GetDCDCControlHandle, ".TI.ramfunc")
 #pragma CODE_SECTION(DCDCControl_Enable, ".TI.ramfunc")
 #pragma CODE_SECTION(DCDCControl_Disable, ".TI.ramfunc")
 #pragma CODE_SECTION(DCDCControl_EnableV400Loop, ".TI.ramfunc")
 #pragma CODE_SECTION(DCDCControl_DisableV400Loop, ".TI.ramfunc")
-#pragma CODE_SECTION(DCDCControl_Step, ".TI.ramfunc")
+#pragma CODE_SECTION(DCDCControl_Calculate, ".TI.ramfunc")
 #pragma CODE_SECTION(DCDCControl_UpdatePWM, ".TI.ramfunc")
 #pragma CODE_SECTION(DCDCControl_AccumV400, ".TI.ramfunc")
-#pragma CODE_SECTION(DCDCControl_SlowStep, ".TI.ramfunc")
-#pragma CODE_SECTION(DCDCPI_Step, ".TI.ramfunc")
-#pragma CODE_SECTION(DCDCPI_StepWithFF, ".TI.ramfunc")
+#pragma CODE_SECTION(DCDCControl_SlowCalculate, ".TI.ramfunc")
+#pragma CODE_SECTION(DCDCPI_Calculate, ".TI.ramfunc")
+#pragma CODE_SECTION(DCDCPI_CalculateWithFF, ".TI.ramfunc")
 #pragma CODE_SECTION(DCDCControl_CalcDutyFF, ".TI.ramfunc")
 
 /**
@@ -214,12 +214,12 @@ void DCDCControl_DisableV400Loop(DCDCControlController *p)
 }
 
 /**
- * @brief 每 20 us 在 SEQ1 中断内执行 V_75 中环（5 kHz）+ I_L 内环（50 kHz + 占空比前馈）或单电流环。
+ * @brief 在 SEQ1 中断内执行 V_75 中环与 I_L 内环（含占空比前馈）或单电流环计算。
  * @param[in,out] p DC-DC 闭环句柄，更新反馈、中环/内环状态、限流标志与合成占空比。
  * @param[in] adc 采样句柄，读取本拍 ADCSample_ProcessSeq1 已换算的 V_in、V_75 与 I_L 实际值。
  * @return 无。
  */
-void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc)
+void DCDCControl_Calculate(DCDCControlController *p, volatile ADCSample *adc)
 {
     float vIn;
     float v75;
@@ -244,7 +244,7 @@ void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc)
 
     if (p->Loop.ControlMode == DCDC_MODE_DUAL_LOOP)
     {
-        // V_75 电压中环：每 10 拍累加平均后以 5 kHz 更新电感电流给定。
+        // V_75 电压中环：每 10 拍累加平均后更新电感电流给定。
         p->State.V75Sum += v75;
         if (++p->State.V75LoopCount >= p->Config.V75LoopDivider)
         {
@@ -254,7 +254,7 @@ void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc)
 
             // 跟随状态机动态限流上限（软启收紧至 IRefMaxSS，稳态放开至 IRefMax）。
             p->Loop.V75Loop.OutMax = p->State.IRefLimit;
-            p->State.IRef = DCDCPI_Step(&p->Loop.V75Loop, p->State.V75Ref - p->State.V75);
+            p->State.IRef = DCDCPI_Calculate(&p->Loop.V75Loop, p->State.V75Ref - p->State.V75);
             p->State.ILimitActive = (p->State.IRef >= p->Loop.V75Loop.OutMax) ? 1U : 0U;
         }
         iRef = p->State.IRef;
@@ -268,10 +268,10 @@ void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc)
         p->State.IRef = iRef;
     }
 
-    // 电流内环（50 kHz）：叠加理想占空比前馈 D_ff = 1 - V_in / V_75 并按总占空比抗饱和。
+    // 电流内环：叠加理想占空比前馈 D_ff = 1 - V_in / V_75 并按总占空比抗饱和。
     dff = DCDCControl_CalcDutyFF(p, vIn, v75);
     p->State.DutyFF = dff;
-    p->State.Duty = DCDCPI_StepWithFF(&p->Loop.ILoop, iRef - iL, dff);
+    p->State.Duty = DCDCPI_CalculateWithFF(&p->Loop.ILoop, iRef - iL, dff);
 }
 
 /**
@@ -310,11 +310,11 @@ void DCDCControl_AccumV400(DCDCControlController *p, volatile ADCSample *adc)
 }
 
 /**
- * @brief 在 5 ms Timer1 中断内执行 V_400 慢速修正外外环，微调 V75Ref 并严格钳位在 [V75RefMin, V75RefMax]。
+ * @brief 在 5 ms Timer1 中断内执行 V_400 慢速修正外外环计算，微调 V75Ref 并严格钳位在 [V75RefMin, V75RefMax]。
  * @param[in,out] p DC-DC 闭环句柄，消费 V400AvgReady，更新外外环 PI、V75Delta 与 V75Ref。
  * @return 无。
  */
-void DCDCControl_SlowStep(DCDCControlController *p)
+void DCDCControl_SlowCalculate(DCDCControlController *p)
 {
     if ((p->State.Enable == 0U) || (p->State.V400LoopEnable == 0U) || (p->State.V400AvgReady == 0U))
     {
@@ -322,30 +322,30 @@ void DCDCControl_SlowStep(DCDCControlController *p)
     }
 
     p->State.V400AvgReady = 0U;
-    p->State.V75Delta = DCDCPI_Step(&p->Loop.V400Loop, p->State.V400Ref - p->State.V400Avg);
+    p->State.V75Delta = DCDCPI_Calculate(&p->Loop.V400Loop, p->State.V400Ref - p->State.V400Avg);
     p->State.V75Ref = ControlMath_Clamp(p->Config.V75Target + p->State.V75Delta,
                                         p->Config.V75RefMin, p->Config.V75RefMax);
 }
 
 /**
- * @brief 执行一次位置式 PI，带条件积分抗饱和。
+ * @brief 执行一次位置式 PI 计算，带条件积分抗饱和。
  * @param[in,out] pi PI 对象，读取增益和限幅，按饱和情况更新积分状态。
  * @param[in] error 本拍误差（给定 - 反馈）。
  * @return 限幅后的 PI 输出。
  */
-static float DCDCPI_Step(DCDCPI *pi, float error)
+static float DCDCPI_Calculate(DCDCPI *pi, float error)
 {
-    return DCDCPI_StepWithFF(pi, error, 0.0f);
+    return DCDCPI_CalculateWithFF(pi, error, 0.0f);
 }
 
 /**
- * @brief 执行一次带前馈叠加的位置式 PI，以合成总输出是否饱和为依据执行条件积分抗饱和。
+ * @brief 执行一次带前馈叠加的位置式 PI 计算，以合成总输出是否饱和为依据执行条件积分抗饱和。
  * @param[in,out] pi PI 对象，读取增益和总输出限幅，按总输出饱和情况更新积分状态。
  * @param[in] error 本拍误差（给定 - 反馈）。
  * @param[in] ff 叠加到输出端的前馈量。
  * @return 限幅后的合成总输出。
  */
-static float DCDCPI_StepWithFF(DCDCPI *pi, float error, float ff)
+static float DCDCPI_CalculateWithFF(DCDCPI *pi, float error, float ff)
 {
     float integral = pi->Integral + pi->KiTs * error;
     float out = ff + pi->Kp * error + integral;

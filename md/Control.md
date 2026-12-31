@@ -118,7 +118,7 @@ ADCRESULTx >> 4 ──→ Raw (0~4095)
   ──→ ActualValue = Gain × Voltage + Offset        [瞬时物理量实际值]
 ```
 
-- **控制侧统一读取 `ActualValue`**：`DCDCControl_Enable()`、`DCDCControl_Step()`、`DCDCControl_AccumV400()` 与 `InverterControl_Step()` 均直接读取 `adc->X.ActualValue`，避免重复标定乘加；滤波或平均处理统一放在各自控制模块内部按需实现（其中 `V_75` 中环已做 10 拍算术平均，`V_400` 外外环已做 500 拍整周期算术平均，其余通道已在各控制步进函数中预留滤波处理位置）。
+- **控制侧统一读取 `ActualValue`**：`DCDCControl_Enable()`、`DCDCControl_Calculate()`、`DCDCControl_AccumV400()` 与 `InverterControl_Calculate()` 均直接读取 `adc->X.ActualValue`，避免重复标定乘加；滤波或平均处理统一放在各自控制模块内部按需实现（其中 `V_75` 中环已做 10 拍算术平均，`V_400` 外外环已做 500 拍整周期算术平均，其余通道已在各控制计算函数中预留滤波处理位置）。
 - **上电静态零偏自校准（`adc_zero_calib`）**：
   - 在 `MICRO_STATE_INIT` 封锁四路期间，延时 `CalibDelayTicks`（默认 `20` 拍 = 100 ms，等待预充电流归零）后由 SEQ1 与 SEQ2 同步累加 `1000` 拍（恰好 `20 ms` = 1 个 50 Hz 周期），测得静态零点电压 `ZeroVoltage`；
   - 仅校准上电零输入通道：`I_in`、`I_L`（SEQ1）及 `I_L_inv`、`I_L_out`、离网可选 `V_out`（SEQ2，`CalibVOutEnable = 1U`；并网置 `0U`）；直流带压通道 `V_in`、`V_75`、`V_400` 保持原标定不参与清零；
@@ -166,7 +166,7 @@ SEQ2                                  ├─[ADC 2.2]─[ISR ~6us]─┤        
 
 ```mermaid
 flowchart LR
-    T1["PowerApp_Timer1_IRQn (5 ms)\nMicroinverter_StateM + DCDCControl_SlowStep"]
+    T1["PowerApp_Timer1_IRQn (5 ms)\nMicroinverter_StateM + DCDCControl_SlowCalculate"]
     S1["ADC_SEQ1_IRQn (50 kHz, t=0us)"]
     S2["ADC_SEQ2_IRQn (50 kHz, t=10us)"]
 
@@ -205,19 +205,19 @@ flowchart LR
 ```text
 ADC_SEQ2_IRQn (50 kHz)：DCDCControl_AccumV400() 累加 500 拍 (10 ms) 瞬时 V_400 ──► V400Avg (滤除 100 Hz 二次纹波)
   ▼
-PowerApp_Timer1_IRQn (5 ms)：DCDCControl_SlowStep() [外外环 100 Hz]
+PowerApp_Timer1_IRQn (5 ms)：DCDCControl_SlowCalculate() [外外环 100 Hz]
   V400Ref - V400Avg ──► V400Loop PI ──► V75Ref = Clamp(75.0 + V75Delta, 70.0, 80.0)  [安全窗钳位]
   ▼
-ADC_SEQ1_IRQn (50 kHz)：DCDCControl_Step() —— Pair 0/1 同拍采样 V_in, V_75, I_L（零跨中断延迟）
+ADC_SEQ1_IRQn (50 kHz)：DCDCControl_Calculate() —— Pair 0/1 同拍采样 V_in, V_75, I_L（零跨中断延迟）
   ├─ [中环 5 kHz, 10 分频] V75Ref - V75_avg10 ──► V75Loop PI (动态上限 State.IRefLimit) ──► IRef & ILimitActive
   └─ [内环 50 kHz, 每拍]   IRef - I_L ──► ILoop PI + 理想前馈 D_ff = 1 - V_in / max(V_75, V75FFMin) ──► ePWM1 Duty
 ```
 
 | 环路层级 | 采样与执行位置 | 执行频率 | 建议闭环带宽 | 反馈来源与核心机制 |
 | --- | --- | :---: | :---: | --- |
-| **电流内环** | `ADC_SEQ1_IRQn` (`DCDCControl_Step`) | **50 kHz**（每拍） | **3 kHz ～ 5 kHz** | Pair 1 瞬时 `I_L`；叠加占空比前馈 $D_{ff} = 1 - V_{in}/\max(V_{75}, V_{75,\min})$（可由 `DutyFFEnable` 开关，限幅 `[0, DutyMax]`）；按**合成总占空比**执行条件积分抗饱和；`IRefMin = 0.0f` 防止同步 Boost 反向倒灌 |
-| **`V_75` 电压中环** | `ADC_SEQ1_IRQn` 10 分频 (`DCDCControl_Step`) | **5 kHz**（`V75LoopDivider = 10`） | **100 Hz ～ 500 Hz** | Pair 1 瞬时 `V_75` 10 拍算术平均；输出上限动态跟随 `State.IRefLimit`（软启动收紧至 `IRefMaxSS`，稳态放开至 `IRefMax`）；触及上限时置位 `State.ILimitActive = 1U` 供状态机暂停斜坡 |
-| **`V_400` 慢速外外环** | SEQ2 累加 (`DCDCControl_AccumV400`) + Timer1 计算 (`DCDCControl_SlowStep`) | **100 Hz**（`V400AvgSamples = 500`，10 ms = 1 个 100 Hz 周期） | **< 5 Hz ～ 10 Hz** | 对单相逆变 100 Hz 脉动做整周期硬件级无失真平均，彻底避免 5 ms 半周期采样混叠震荡；微调 `V75Ref` 并硬性钳位在 `[70.0, 80.0]` V 安全窗内，补偿 LLC 满载压降且杜绝中间母线过压 |
+| **电流内环** | `ADC_SEQ1_IRQn` (`DCDCControl_Calculate`) | **50 kHz**（每拍） | **3 kHz ～ 5 kHz** | Pair 1 瞬时 `I_L`；叠加占空比前馈 $D_{ff} = 1 - V_{in}/\max(V_{75}, V_{75,\min})$（可由 `DutyFFEnable` 开关，限幅 `[0, DutyMax]`）；按**合成总占空比**执行条件积分抗饱和；`IRefMin = 0.0f` 防止同步 Boost 反向倒灌 |
+| **`V_75` 电压中环** | `ADC_SEQ1_IRQn` 10 分频 (`DCDCControl_Calculate`) | **5 kHz**（`V75LoopDivider = 10`） | **100 Hz ～ 500 Hz** | Pair 1 瞬时 `V_75` 10 拍算术平均；输出上限动态跟随 `State.IRefLimit`（软启动收紧至 `IRefMaxSS`，稳态放开至 `IRefMax`）；触及上限时置位 `State.ILimitActive = 1U` 供状态机暂停斜坡 |
+| **`V_400` 慢速外外环** | SEQ2 累加 (`DCDCControl_AccumV400`) + Timer1 计算 (`DCDCControl_SlowCalculate`) | **100 Hz**（`V400AvgSamples = 500`，10 ms = 1 个 100 Hz 周期） | **< 5 Hz ～ 10 Hz** | 对单相逆变 100 Hz 脉动做整周期硬件级无失真平均，彻底避免 5 ms 半周期采样混叠震荡；微调 `V75Ref` 并硬性钳位在 `[70.0, 80.0]` V 安全窗内，补偿 LLC 满载压降且杜绝中间母线过压 |
 
 1. **两种工作模式**：
    - **模式 0：`DCDC_MODE_DUAL_LOOP`（默认）**：执行上述 `V_75` 中环 + `I_L` 内环（含前馈），并由状态机在 LLC 建压后通过 `DCDCControl_EnableV400Loop()` 无扰投入 `V_400` 慢速外外环。
@@ -250,7 +250,7 @@ IRef ──► (+) ──► [P 电流内环 (ILoopKp)] ──► (+) ──► 
 关键数值实现细节：
 - **预畸变 Tustin 双梯形 QPR**：使用 $\alpha = \tan(\omega_0 T_s / 2)$ 与 $\beta = \omega_c T_s$ 构造增量状态空间系数 `C1/C2/C3/Ce`（量级 $10^{-4}\sim 10^{-2}$），消除 F28335 32 位单精度浮点直接二阶 IIR 的系数相消误差，确保 50 Hz 处精确零相移，并带条件抗饱和。
 - **旋转矩阵正交正弦参考**：采用 `SinNext/CosNext` 递推 + 一步牛顿幅值归一化 `1.5 - 0.5*(sin^2 + cos^2)`，无需大查找表且长期运行零幅值漂移。
-- **实时 OST 跳闸联锁**：`InverterControl_Step()` 每拍入口检测 `EPwm3/4` 的 `TZFLG.OST`，任一桥臂跳闸立即联动调用 `InverterControl_Disable()` 与 `Inverter_Disable()`。
+- **实时 OST 跳闸联锁**：`InverterControl_Calculate()` 每拍入口检测 `EPwm3/4` 的 `TZFLG.OST`，任一桥臂跳闸立即联动调用 `InverterControl_Disable()` 与 `Inverter_Disable()`。
 - **调制度写入（`Inverter_SetModulation()`）**：单极性倍频模式下映射为 `duty = 0.5 + 0.5 * m`（限幅 `[DutyMin, DutyMax]`），同时写入 `ePWM3` 与 `ePWM4` 的 `CMPA`；普通单极性模式下由 `ePWM3` 调制、`ePWM4` 按半周极性强制高低电平。
 
 #### 2) 逆变开环查表（`inverter_control_controller.State.Enable == 0U`，[APP/inverter_drive.c](../APP/inverter_drive.c)）

@@ -82,8 +82,8 @@ interrupt void ADC_SEQ1_IRQn(void)
     // 1. 读取 SEQ1 四路结果（V_in、I_in、V_75、I_L），换算引脚电压并计算瞬时实际值。
     ADCSample_ProcessSeq1(p);
 
-    // 2. DC-DC 快速环计算：两级解耦闭环时 5 kHz V_75 中环 + 50 kHz I_L 内环与前馈；单电流环时旁路中环；未使能时直接返回。
-    DCDCControl_Step(GetDCDCControlHandle(), p);
+    // 2. DC-DC 快速环计算：两级解耦闭环时 V_75 中环 + I_L 内环与前馈；单电流环时旁路中环；未使能时直接返回。
+    DCDCControl_Calculate(GetDCDCControlHandle(), p);
 
     // 3. 更新 DC-DC PWM 比较值：仅闭环使能时写 ePWM1，开环/直接启动期间由状态机管理占空比。
     DCDCControl_UpdatePWM(GetDCDCControlHandle());
@@ -114,10 +114,10 @@ interrupt void ADC_SEQ2_IRQn(void)
     // 2. 累加瞬时 V_400，满整周期拍数后输出无 100 Hz 纹波均值，供 Timer1 慢速外外环消费。
     DCDCControl_AccumV400(GetDCDCControlHandle(), p);
 
-    // 3. 逆变侧 50 kHz 控制：闭环使能时执行 QPR+P 双环并更新 ePWM3/4，未使能时保持原开环查表步进。
+    // 3. 逆变侧控制：闭环使能时执行 QPR+P 双环计算并更新 ePWM3/4，未使能时保持原开环查表步进。
     if (invCtrl->State.Enable != 0U)
     {
-        InverterControl_Step(invCtrl, p);
+        InverterControl_Calculate(invCtrl, p);
         InverterControl_UpdatePWM(invCtrl);
     }
     else

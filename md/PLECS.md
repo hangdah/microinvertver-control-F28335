@@ -235,20 +235,20 @@ end
       //     VBusSum += v400;
       //     if (++VLoopCount >= div) {
       //         VLoopCount = 0; VBus_Avg = VBusSum / div; VBusSum = 0.0;
-      //         IRef = DCDCPI_Step(&VLoop_Int, vRef - VBus_Avg, V_Kp, V_KiTs, IRefMin, IRefMax);
+      //         IRef = DCDCPI_Calculate(&VLoop_Int, vRef - VBus_Avg, V_Kp, V_KiTs, IRefMin, IRefMax);
       //     }
       // else: 单电流环，旁路电压外环，更新 VBus_Avg = v400，并对 iRefCmd 限幅
       //     VBus_Avg = v400;
       //     IRef = clamp(iRefCmd, IRefMin, IRefMax);
       //
       // 每拍 50 kHz 执行电流内环
-      // Duty_Closed = DCDCPI_Step(&ILoop_Int, IRef - iL, I_Kp, I_KiTs, DutyMin, DutyMax);
+      // Duty_Closed = DCDCPI_Calculate(&ILoop_Int, IRef - iL, I_Kp, I_KiTs, DutyMin, DutyMax);
       // Output(0) = Duty_Closed;
   }
   ```
-  - **`DCDCPI_Step`（位置式 PI + 条件积分抗饱和）**：
+  - **`DCDCPI_Calculate`（位置式 PI + 条件积分抗饱和）**：
     ```c
-    static double DCDCPI_Step(double *integral, double err, double kp, double kiTs, double outMin, double outMax) {
+    static double DCDCPI_Calculate(double *integral, double err, double kp, double kiTs, double outMin, double outMax) {
         double nextInt = (*integral) + kiTs * err;
         double out = kp * err + nextInt;
         if (out > outMax) {

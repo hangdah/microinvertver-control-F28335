@@ -35,15 +35,15 @@ static InverterControlController inverter_control_controller =
     {0}                 // InverterControlRunState State：闭环默认关闭
 };
 
-static float InverterQPR_Step(InverterQPR *qpr, float error);
+static float InverterQPR_Calculate(InverterQPR *qpr, float error);
 static void InverterSineRef_Advance(InverterSineRef *s);
 
-// 50 kHz 中断与停机路径调用的函数放入 RAM 运行，Flash 构建由系统入口完成函数搬运。
+// SEQ2 中断与停机路径调用的函数放入 RAM 运行，Flash 构建由系统入口完成函数搬运。
 #pragma CODE_SECTION(GetInverterControlHandle, ".TI.ramfunc")
 #pragma CODE_SECTION(InverterControl_Disable, ".TI.ramfunc")
-#pragma CODE_SECTION(InverterControl_Step, ".TI.ramfunc")
+#pragma CODE_SECTION(InverterControl_Calculate, ".TI.ramfunc")
 #pragma CODE_SECTION(InverterControl_UpdatePWM, ".TI.ramfunc")
-#pragma CODE_SECTION(InverterQPR_Step, ".TI.ramfunc")
+#pragma CODE_SECTION(InverterQPR_Calculate, ".TI.ramfunc")
 #pragma CODE_SECTION(InverterSineRef_Advance, ".TI.ramfunc")
 
 /**
@@ -149,7 +149,7 @@ void InverterControl_Disable(InverterControlController *p)
  * @param[in] adc 采样句柄，读取本拍 ADCSample_ProcessSeq2 已换算的 V_400、V_out、I_L_inv 和 I_L_out 实际值。
  * @return 无。
  */
-void InverterControl_Step(InverterControlController *p, volatile ADCSample *adc)
+void InverterControl_Calculate(InverterControlController *p, volatile ADCSample *adc)
 {
     InverterController *inv;
     float vBus;
@@ -196,7 +196,7 @@ void InverterControl_Step(InverterControlController *p, volatile ADCSample *adc)
     InverterSineRef_Advance(&p->Loop.SineRef);
 
     // 4. 电压外环：QPR 控制器根据电压误差 (V_Ref - V_out) 输出电容电流参考。
-    qprOut = InverterQPR_Step(&p->Loop.VLoop, vRef - vOut);
+    qprOut = InverterQPR_Calculate(&p->Loop.VLoop, vRef - vOut);
 
     // 5. 叠加输出电流前馈 (Gain * I_L_out) 并做内环电感电流参考对称限幅。
     iRef = ControlMath_ClampSym(qprOut + p->Config.ILOutFeedforwardGain * iLOut, p->Config.IRefMax);
@@ -245,7 +245,7 @@ void InverterControl_UpdatePWM(InverterControlController *p)
  * @param[in] error 本拍电压误差（V_Ref - V_out），单位 V。
  * @return 限幅后的 QPR 输出，单位 A。
  */
-static float InverterQPR_Step(InverterQPR *qpr, float error)
+static float InverterQPR_Calculate(InverterQPR *qpr, float error)
 {
     // 增量式更新同相谐振分量 X1，等价于预畸变双线性变换后的准谐振传递函数。
     float dx1 = qpr->Ce * (error + qpr->ErrPrev) - qpr->C1 * qpr->X1 - qpr->C2 * qpr->X2;

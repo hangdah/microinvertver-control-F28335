@@ -141,12 +141,12 @@ void DCDCControl_EnableV400Loop(DCDCControlController *p);
 void DCDCControl_DisableV400Loop(DCDCControlController *p);
 
 /**
- * @brief SEQ1 50 kHz 中断内执行 V_75 中环（5 kHz）与 I_L 内环（50 kHz + 占空比前馈）或单电流环计算。
+ * @brief SEQ1 中断内执行 V_75 中环与 I_L 内环（含占空比前馈）或单电流环计算。
  * @param[in,out] p DC-DC 闭环句柄。
  * @param[in] adc 采样句柄，读取本拍 SEQ1 已换算的 V_in、V_75 与 I_L 实际值。
  * @return 无。
  */
-void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc);
+void DCDCControl_Calculate(DCDCControlController *p, volatile ADCSample *adc);
 
 /**
  * @brief 闭环使能时将本拍合成占空比写入 ePWM1。
@@ -164,10 +164,10 @@ void DCDCControl_UpdatePWM(DCDCControlController *p);
 void DCDCControl_AccumV400(DCDCControlController *p, volatile ADCSample *adc);
 
 /**
- * @brief Timer1 5 ms 中断内执行 V_400 慢速修正外外环，将 V75Ref 微调并钳位在安全窗口内。
+ * @brief Timer1 5 ms 中断内执行 V_400 慢速修正外外环计算，将 V75Ref 微调并钳位在安全窗口内。
  * @param[in,out] p DC-DC 闭环句柄。
  * @return 无。
  */
-void DCDCControl_SlowStep(DCDCControlController *p);
+void DCDCControl_SlowCalculate(DCDCControlController *p);
 
 #endif /* APP_APP_LIBRARIES_DCDC_CONTROL_H_ */

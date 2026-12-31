@@ -74,7 +74,7 @@ interrupt void PowerApp_Timer1_IRQn(void)
     Microinverter_StateM(GetMicroinverterStateMHandle());
 
     // 2. 慢速控制环计算：V_400 整周期均值就绪且外外环使能时微调 V_75 参考并钳位在安全窗口内。
-    DCDCControl_SlowStep(GetDCDCControlHandle());
+    DCDCControl_SlowCalculate(GetDCDCControlHandle());
 
     // 3. MPPT 算法
 
