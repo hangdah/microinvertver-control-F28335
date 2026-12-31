@@ -73,10 +73,11 @@ typedef struct
     ADCSampleChannel I_L_out;   // ADCINB3 -> SEQ2 ADCRESULT11，逆变输出/网侧电感电流
 } ADCSample;
 
-// 零偏自校准配置：包含平均拍数、V_out 校准开关及各通道静态零点电压安全窗口（V）。
+// 零偏自校准配置：包含 SEQ1/SEQ2 独立平均拍数、V_out 校准开关及各通道静态零点电压安全窗口（V）。
 typedef struct
 {
-    Uint16 Samples;             // 每路累加拍数（50 kHz 下 1000 拍 = 20 ms = 1 个 50 Hz 周期）
+    Uint16 Seq1Samples;         // SEQ1 累加拍数（50 kHz 下 1000 拍 = 20 ms = 1 个 50 Hz 周期）
+    Uint16 Seq2Samples;         // SEQ2 累加拍数（50 kHz 下 1000 拍 = 20 ms = 1 个 50 Hz 周期）
     Uint16 CalibVOutEnable;     // 1：离网校准 V_out 零偏；0：并网模式跳过 V_out 校准
     float IInZeroMin;           // I_in 静态零点引脚电压下限，V
     float IInZeroMax;           // I_in 静态零点引脚电压上限，V
@@ -98,12 +99,13 @@ typedef struct
     volatile Uint16 FaultMask;      // 越界通道位掩码，0 表示全部正常
     volatile Uint16 CalibRequest;   // 调试接口：在停机封锁状态下置 1 触发重新校准
     volatile Uint16 Seq1Active;     // 1：SEQ1 正在累加 I_in 与 I_L
-    volatile Uint16 Seq1Done;       // 1：SEQ1 已完成 Samples 拍平均
+    volatile Uint16 Seq1Done;       // 1：SEQ1 已完成 Seq1Samples 拍平均
     volatile Uint16 Seq2Active;     // 1：SEQ2 正在累加 V_out、I_L_inv 与 I_L_out
-    volatile Uint16 Seq2Done;       // 1：SEQ2 已完成 Samples 拍平均
+    volatile Uint16 Seq2Done;       // 1：SEQ2 已完成 Seq2Samples 拍平均
     Uint16 Seq1Count;               // SEQ1 已累加拍数
     Uint16 Seq2Count;               // SEQ2 已累加拍数
-    float InvSamples;               // 1.0f / Samples，初始化时预计算
+    float InvSeq1Samples;           // 1.0f / Seq1Samples，初始化时预计算
+    float InvSeq2Samples;           // 1.0f / Seq2Samples，初始化时预计算
     float SumIIn;                   // I_in 引脚电压累加和，V
     float SumIL;                    // I_L 引脚电压累加和，V
     float SumVOut;                  // V_out 引脚电压累加和，V

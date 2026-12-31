@@ -17,7 +17,7 @@ static InverterControlController inverter_control_controller =
 {
     // InverterControlConfig Config
     {
-        POWER_CFG_ISR_FREQ_HZ,
+        POWER_CFG_SEQ2_ISR_FREQ_HZ,
         POWER_CFG_INV_SINE_FREQ_HZ,
         POWER_CFG_INV_VREF_PEAK,
         POWER_CFG_INV_VLOOP_KP,
@@ -62,7 +62,7 @@ InverterControlController *GetInverterControlHandle(void)
  */
 void InverterControl_Init(InverterControlController *p)
 {
-    float ts = 1.0f / p->Config.ISRFrequencyHz;
+    float ts = 1.0f / p->Config.Seq2ISRFrequencyHz;
     float w0 = INVERTER_CONTROL_TWO_PI * p->Config.SineFrequencyHz;
     float dTheta = w0 * ts;
     // 预畸变双线性系数 alpha = tan(w0 * Ts / 2)，确保 50 Hz 处谐振频点精确零相移。

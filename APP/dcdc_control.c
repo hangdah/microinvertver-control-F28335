@@ -15,7 +15,8 @@ static DCDCControlController dcdc_control_controller =
     // DCDCControlConfig Config
     {
         POWER_CFG_DCDC_CONTROL_MODE,
-        POWER_CFG_ISR_FREQ_HZ,
+        POWER_CFG_SEQ1_ISR_FREQ_HZ,
+        POWER_CFG_SEQ2_ISR_FREQ_HZ,
         POWER_CFG_DCDC_V75_LOOP_DIVIDER,
         POWER_CFG_DCDC_V75_KP,
         POWER_CFG_DCDC_V75_KI,
@@ -75,9 +76,9 @@ DCDCControlController *GetDCDCControlHandle(void)
  */
 void DCDCControl_Init(DCDCControlController *p)
 {
-    // 中环按 V75LoopDivider 分频执行，外外环按 V400AvgSamples 整周期采样间隔执行。
-    float v75LoopFs = p->Config.ISRFrequencyHz / (float)p->Config.V75LoopDivider;
-    float v400LoopTs = (float)p->Config.V400AvgSamples / p->Config.ISRFrequencyHz;
+    // V_75 中环在 SEQ1 分频执行，V_400 外外环按 SEQ2 整周期采样间隔执行。
+    float v75LoopFs = p->Config.Seq1ISRFrequencyHz / (float)p->Config.V75LoopDivider;
+    float v400LoopTs = (float)p->Config.V400AvgSamples / p->Config.Seq2ISRFrequencyHz;
 
     p->State.Enable = 0U;
     p->State.V400LoopEnable = 0U;
@@ -100,9 +101,9 @@ void DCDCControl_Init(DCDCControlController *p)
     p->Loop.V75Loop.OutMin = p->Config.IRefMin;
     p->Loop.V75Loop.Integral = 0.0f;
 
-    // I_L 电流内环：误差单位 A，叠加前馈后输出总占空比。
+    // I_L 电流内环（SEQ1 频率）：误差单位 A，叠加前馈后输出总占空比。
     p->Loop.ILoop.Kp = p->Config.ILoopKp;
-    p->Loop.ILoop.KiTs = p->Config.ILoopKi / p->Config.ISRFrequencyHz;
+    p->Loop.ILoop.KiTs = p->Config.ILoopKi / p->Config.Seq1ISRFrequencyHz;
     p->Loop.ILoop.OutMax = p->Config.DutyMax;
     p->Loop.ILoop.OutMin = p->Config.DutyMin;
     p->Loop.ILoop.Integral = 0.0f;

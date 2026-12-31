@@ -15,7 +15,8 @@
 #define POWER_CFG_FLASH_ENABLE                  1                   // 1：Flash 启动（复制 RAM 函数并 InitFlash）；0：RAM 启动
 #define POWER_CFG_CPU_FREQ_HZ                   150000000.0f        // 系统主频，Hz（必须与实际 PLL 配置一致）
 #define POWER_CFG_CPU_FREQ_MHZ                  150.0f              // 系统主频，MHz（供 Timer1 配置使用）
-#define POWER_CFG_ISR_FREQ_HZ                   50000.0f            // SEQ1 / SEQ2 同步采样与快速控制环频率，Hz
+#define POWER_CFG_SEQ1_ISR_FREQ_HZ              50000.0f            // SEQ1 采样与 DC-DC 快速控制环频率，Hz（ePWM1 零点每 3 周期 SOCA：150 kHz / 3）
+#define POWER_CFG_SEQ2_ISR_FREQ_HZ              50000.0f            // SEQ2 采样与逆变控制/V_400 累加频率，Hz（ePWM3 峰值 SOCB）
 #define POWER_CFG_TIMER1_PERIOD_US              5000.0f             // CPU Timer1 慢速调度周期，us（5 ms）
 
 /* ============================================================================
@@ -72,7 +73,8 @@
 #define POWER_CFG_ADC_IL_OUT_OFFSET             0.0f                // B3：逆变输出/网侧电流偏置，A（上电自校准回写）
 
 // 零偏自校准配置与静态零点引脚电压安全窗口（V，实测后按单极性/1.5 V 双极性电路收紧）
-#define POWER_CFG_ADC_CALIB_SAMPLES             1000U               // 50 kHz 下 1000 拍 = 20 ms（1 个 50 Hz 周期）
+#define POWER_CFG_ADC_CALIB_SEQ1_SAMPLES        1000U               // SEQ1 零偏累加拍数（50 kHz 下 1000 拍 = 20 ms = 1 个 50 Hz 周期）
+#define POWER_CFG_ADC_CALIB_SEQ2_SAMPLES        1000U               // SEQ2 零偏累加拍数（50 kHz 下 1000 拍 = 20 ms = 1 个 50 Hz 周期）
 #define POWER_CFG_ADC_CALIB_VOUT_ENABLE         1U                  // 1：离网校准 V_out；0：并网模式跳过 V_out 校准
 #define POWER_CFG_ADC_IIN_ZERO_MIN              0.0f                // I_in 静态零点下限，V
 #define POWER_CFG_ADC_IIN_ZERO_MAX              3.0f                // I_in 静态零点上限，V
@@ -90,8 +92,8 @@
  * ============================================================================ */
 #define POWER_CFG_DCDC_CONTROL_MODE             DCDC_MODE_DUAL_LOOP // 默认两级解耦闭环；可切 DCDC_MODE_CURRENT_LOOP
 
-// V_75 电压中环（5 kHz）
-#define POWER_CFG_DCDC_V75_LOOP_DIVIDER         10U                 // 50 kHz / 10 = 5 kHz
+// V_75 电压中环（在 SEQ1 中断分频执行）
+#define POWER_CFG_DCDC_V75_LOOP_DIVIDER         10U                 // SEQ1 10 分频（50 kHz / 10 = 5 kHz）
 #define POWER_CFG_DCDC_V75_KP                   0.2f                // V_75 中环比例增益，A/V（待整定）
 #define POWER_CFG_DCDC_V75_KI                   20.0f               // V_75 中环积分增益，A/(V·s)（待整定）
 #define POWER_CFG_DCDC_V75_TARGET               75.0f               // 75 V 中间母线标称目标电压，V
@@ -99,8 +101,8 @@
 #define POWER_CFG_DCDC_V75_REF_MAX              80.0f               // V_75 在线参考安全钳位上限，V
 #define POWER_CFG_DCDC_V75_FF_MIN               15.0f               // 占空比前馈 V_75 防除零下限，V
 
-// V_400 慢速修正外外环（整周期平均滤除 100 Hz 纹波）
-#define POWER_CFG_DCDC_V400_AVG_SAMPLES         500U                // 50 kHz 下 500 拍 = 10 ms（100 Hz 整周期）
+// V_400 慢速修正外外环（在 SEQ2 整周期平均滤除 100 Hz 纹波）
+#define POWER_CFG_DCDC_V400_AVG_SAMPLES         500U                // SEQ2 累加拍数（50 kHz 下 500 拍 = 10 ms，100 Hz 整周期）
 #define POWER_CFG_DCDC_V400_KP                  0.02f               // V_400 外外环比例增益，V/V（待整定）
 #define POWER_CFG_DCDC_V400_KI                  0.5f                // V_400 外外环积分增益，V/(V·s)（待整定）
 #define POWER_CFG_DCDC_V400_TARGET              400.0f              // 400 V 副边直流母线稳态目标，V

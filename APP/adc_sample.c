@@ -70,7 +70,8 @@ static volatile ADCSample adc_sample =
 static ADCZeroCalib adc_zero_calib =
 {
     {
-        POWER_CFG_ADC_CALIB_SAMPLES,
+        POWER_CFG_ADC_CALIB_SEQ1_SAMPLES,
+        POWER_CFG_ADC_CALIB_SEQ2_SAMPLES,
         POWER_CFG_ADC_CALIB_VOUT_ENABLE,
         POWER_CFG_ADC_IIN_ZERO_MIN,    POWER_CFG_ADC_IIN_ZERO_MAX,
         POWER_CFG_ADC_IL_ZERO_MIN,     POWER_CFG_ADC_IL_ZERO_MAX,
@@ -222,10 +223,10 @@ void ADCSample_ProcessSeq1(volatile ADCSample *p)
     {
         adc_zero_calib.State.SumIIn += iInVolt;
         adc_zero_calib.State.SumIL  += iLVolt;
-        if (++adc_zero_calib.State.Seq1Count >= adc_zero_calib.Config.Samples)
+        if (++adc_zero_calib.State.Seq1Count >= adc_zero_calib.Config.Seq1Samples)
         {
-            p->I_in.ZeroVoltage = adc_zero_calib.State.SumIIn * adc_zero_calib.State.InvSamples;
-            p->I_L.ZeroVoltage  = adc_zero_calib.State.SumIL  * adc_zero_calib.State.InvSamples;
+            p->I_in.ZeroVoltage = adc_zero_calib.State.SumIIn * adc_zero_calib.State.InvSeq1Samples;
+            p->I_L.ZeroVoltage  = adc_zero_calib.State.SumIL  * adc_zero_calib.State.InvSeq1Samples;
             adc_zero_calib.State.Seq1Active = 0U;
             adc_zero_calib.State.Seq1Done   = 1U;
         }
@@ -256,11 +257,11 @@ void ADCSample_ProcessSeq2(volatile ADCSample *p)
         adc_zero_calib.State.SumVOut  += vOutVolt;
         adc_zero_calib.State.SumILInv += iLInvVolt;
         adc_zero_calib.State.SumILOut += iLOutVolt;
-        if (++adc_zero_calib.State.Seq2Count >= adc_zero_calib.Config.Samples)
+        if (++adc_zero_calib.State.Seq2Count >= adc_zero_calib.Config.Seq2Samples)
         {
-            p->V_out.ZeroVoltage   = adc_zero_calib.State.SumVOut  * adc_zero_calib.State.InvSamples;
-            p->I_L_inv.ZeroVoltage = adc_zero_calib.State.SumILInv * adc_zero_calib.State.InvSamples;
-            p->I_L_out.ZeroVoltage = adc_zero_calib.State.SumILOut * adc_zero_calib.State.InvSamples;
+            p->V_out.ZeroVoltage   = adc_zero_calib.State.SumVOut  * adc_zero_calib.State.InvSeq2Samples;
+            p->I_L_inv.ZeroVoltage = adc_zero_calib.State.SumILInv * adc_zero_calib.State.InvSeq2Samples;
+            p->I_L_out.ZeroVoltage = adc_zero_calib.State.SumILOut * adc_zero_calib.State.InvSeq2Samples;
             adc_zero_calib.State.Seq2Active = 0U;
             adc_zero_calib.State.Seq2Done   = 1U;
         }
@@ -268,7 +269,7 @@ void ADCSample_ProcessSeq2(volatile ADCSample *p)
 }
 
 /**
- * @brief 先停用两路采集激活标志再清零零偏自校准运行态，并重算平均拍数倒数。
+ * @brief 先停用两路采集激活标志再清零零偏自校准运行态，并重算 SEQ1/SEQ2 平均拍数倒数。
  * @return 无。
  */
 static void ADCZeroCalib_ResetState(void)
@@ -276,7 +277,8 @@ static void ADCZeroCalib_ResetState(void)
     adc_zero_calib.State.Seq1Active = 0U;
     adc_zero_calib.State.Seq2Active = 0U;
     memset(&adc_zero_calib.State, 0, sizeof(adc_zero_calib.State));
-    adc_zero_calib.State.InvSamples = 1.0f / (float)adc_zero_calib.Config.Samples;
+    adc_zero_calib.State.InvSeq1Samples = 1.0f / (float)adc_zero_calib.Config.Seq1Samples;
+    adc_zero_calib.State.InvSeq2Samples = 1.0f / (float)adc_zero_calib.Config.Seq2Samples;
 }
 
 /**

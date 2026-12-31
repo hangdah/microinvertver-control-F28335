@@ -31,8 +31,9 @@ typedef struct
 typedef struct
 {
     DCDCControlMode ControlMode;                                // 闭环模式：两级解耦闭环（默认）或单 Boost 电感电流环
-    float ISRFrequencyHz;                                       // SEQ1 / SEQ2 中断频率，Hz
-    Uint16 V75LoopDivider;                                      // V_75 电压中环分频，频率 = ISRFrequencyHz / V75LoopDivider
+    float Seq1ISRFrequencyHz;                                   // SEQ1 中断频率，Hz（驱动 V_75 中环与 I_L 内环）
+    float Seq2ISRFrequencyHz;                                   // SEQ2 中断频率，Hz（驱动 V_400 整周期累加与外外环周期换算）
+    Uint16 V75LoopDivider;                                      // V_75 电压中环分频，频率 = Seq1ISRFrequencyHz / V75LoopDivider
     float V75LoopKp;                                            // V_75 电压中环比例增益，A/V
     float V75LoopKi;                                            // V_75 电压中环积分增益，A/(V·s)
     float V75Target;                                            // 75 V 中间母线标称目标电压，V

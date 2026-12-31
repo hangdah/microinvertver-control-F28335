@@ -37,7 +37,7 @@ typedef struct
 // 初始化输入；修改后须在闭环关闭时重新调用 InverterControl_Init()。
 typedef struct
 {
-    float ISRFrequencyHz;                                       // SEQ2 中断频率，Hz
+    float Seq2ISRFrequencyHz;                                   // SEQ2 中断频率，Hz
     float SineFrequencyHz;                                      // 离网基波正弦频率，Hz
     float VRefPeak;                                             // 输出电压目标峰值，V（220 Vrms 对应 311.127 V）
     float VLoopKp;                                              // 电压外环 QPR 比例增益 Kp，A/V
