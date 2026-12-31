@@ -1,6 +1,6 @@
 /**
  * @file    dcdc_drive.h
- * @brief   ePWM1（Boost）和 ePWM2（LLC）共用驱动句柄与控制接口声明。
+ * @brief   Boost（ePWM1 调占空比）与 LLC（ePWM2 固定 50% 调频）驱动句柄及解耦控制接口声明。
  * @author  dah
  */
 
@@ -9,7 +9,7 @@
 
 #include "DSP2833x_Device.h"
 
-// Module 决定硬件归属，不用于选择控制算法。
+// Module 标识硬件归属（ePWM1 为 Boost，ePWM2 为 LLC）。
 typedef enum
 {
     EPWM_DRIVE_1 = 1,                                           // Boost 使用 ePWM1
@@ -42,10 +42,10 @@ typedef struct
     volatile float Duty;                                        // 运行时给定，当前前台不轮询此字段
     volatile Uint16 Initialized;                                // 1：已完成初始化；0：未初始化
     volatile Uint16 Running;                                    // 软件使能标志，不等于硬件的实时输出电平
-    volatile Uint16 LLCTBPRD;                                  // ePWM2 最近提交的周期计数
+    volatile Uint16 LLCTBPRD;                                   // ePWM2 最近提交的周期计数
 } EPWMDriveRunState;
 
-// 每个功率级持有独立对象，各接口的 p 均指向此句柄。
+// 每个功率级持有独立对象，CCS 中可直接观察或经 g_power_debug 展开。
 typedef struct
 {
     EPWMDriveModule Module;                                     // 固定硬件归属，不应修改
@@ -55,71 +55,86 @@ typedef struct
 } EPWMDriveController;
 
 /**
- * @brief                    获取 Boost 的静态驱动句柄。
- * @return                   Boost 的静态驱动句柄。
- * @note                     两个静态对象分别管理 ePWM1/ePWM2，无动态内存分配；本函数不执行初始化。
+ * @brief 获取 Boost（ePWM1）的静态驱动句柄。
+ * @return Boost 的静态驱动句柄。
  */
 EPWMDriveController *GetEPWM1DriveHandle(void);
 
 /**
- * @brief                    获取 LLC 的静态驱动句柄。
- * @return                   LLC 的静态驱动句柄。
- * @note                     不执行硬件初始化。
+ * @brief 获取 LLC（ePWM2）的静态驱动句柄。
+ * @return LLC 的静态驱动句柄。
  */
 EPWMDriveController *GetEPWM2DriveHandle(void);
 
 /**
- * @brief                    读取 Config，换算并装载该路 ePWM 参数。
- * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
- * @return                   无。
- * @note                     调用前须关闭中断并冻结时基；初始化后仍保持输出封锁，不开始发波。
- * @note                     使用固定的 ePWM1/2 句柄，调用前配置好频率、占空比和死区。
+ * @brief 根据 Boost 句柄 Config 初始化 ePWM1 并保持 OST 封锁（调用前须冻结时基）。
+ * @return 无。
  */
-void EPWMDrive_Init(EPWMDriveController *p);
+void BoostDrive_Init(void);
 
 /**
- * @brief                    解除已初始化通道的 OST 封锁。
- * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
- * @return                   无。
- * @note                     仅提交使能请求，不启动全局时基。
+ * @brief 解除 Boost（ePWM1）的 OST 封锁。
+ * @return 无。
  */
-void EPWMDrive_Start(EPWMDriveController *p);
+void BoostDrive_Start(void);
 
 /**
- * @brief                    封锁句柄对应的输出。
- * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
- * @return                   无。
- * @note                     保留参数和时基；恢复输出须显式调用 EPWMDrive_Start。
+ * @brief 强制锁存 Boost（ePWM1）的 OST 封锁。
+ * @return 无。
  */
-void EPWMDrive_Disable(EPWMDriveController *p);
+void BoostDrive_Disable(void);
 
 /**
- * @brief                    设置该功率级的在线占空比。
- * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
- * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
- * @return                   无。
- * @note                     比较值须小于周期。仅 Boost 允许零比较值，此时 A 强制低，互补 B 可为高。
- * @note                     更新硬件和在线给定，不覆盖 Config.Duty，也不解除输出封锁。
+ * @brief 设置 Boost（ePWM1）在线占空比，进出零占空比时同步在零点切换 AQ 强制状态。
+ * @param[in] duty 占空比比例值，例如 0.5f 表示 50%。
+ * @return 无。
  */
-void EPWMDrive_SetDuty(EPWMDriveController *p, float duty);
+void BoostDrive_SetDuty(float duty);
 
 /**
- * @brief                    设置 Boost 的在线占空比。
- * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
- * @return                   无。
- * @note                     保留按通道调用的接口，内部使用同一份句柄和 EPWMDrive_SetDuty 流程。
+ * @brief 根据 LLC 句柄 Config 初始化 ePWM2（固定 50% 调频）并保持 OST 封锁（调用前须冻结时基）。
+ * @return 无。
+ */
+void LLCDrive_Init(void);
+
+/**
+ * @brief 解除 LLC（ePWM2）的 OST 封锁。
+ * @return 无。
+ */
+void LLCDrive_Start(void);
+
+/**
+ * @brief 强制锁存 LLC（ePWM2）的 OST 封锁。
+ * @return 无。
+ */
+void LLCDrive_Disable(void);
+
+/**
+ * @brief 提交 LLC（ePWM2）在线周期计数（影子寄存器在下一计数零点装载）。
+ * @param[in] period 已由控制层或状态机限幅的 TBPRD 计数值。
+ * @return 无。
+ */
+void LLCDrive_SetPeriod(Uint16 period);
+
+/**
+ * @brief 按通道包装接口：设置 Boost（ePWM1）在线占空比。
+ * @param[in] duty 占空比比例值，例如 0.5f 表示 50%。
+ * @return 无。
  */
 void EPWM1_SetDuty(float duty);
 
 /**
- * @brief                    设置 LLC 的在线占空比。
- * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。
- * @return                   无。
- * @note                     内部调用 EPWMDrive_SetDuty，LLC 固定 50% 调频模式下忽略此请求。
+ * @brief 按通道包装接口：LLC 固定 50% 调频模式下忽略占空比设置请求。
+ * @param[in] duty 占空比比例值（保留接口兼容，内部不使用）。
+ * @return 无。
  */
 void EPWM2_SetDuty(float duty);
 
-// 提交 ePWM2 周期计数，调用方负责按允许的频率范围限幅。
+/**
+ * @brief 按通道包装接口：提交 LLC（ePWM2）在线周期计数。
+ * @param[in] period 已限幅的 TBPRD 计数值。
+ * @return 无。
+ */
 void EPWM2_SetPeriod(Uint16 period);
 
 #endif /* APP_APP_LIBRARIES_DCDC_DRIVE_H_ */

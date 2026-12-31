@@ -37,7 +37,7 @@ static DCDCControlController dcdc_control_controller =
         POWER_CFG_DCDC_DUTY_MAX,
         POWER_CFG_DCDC_DUTY_MIN
     },
-    {POWER_CFG_DCDC_CONTROL_MODE, {0}, {0}, {0}, 0U, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0U, 0.0f, 0U, 0.0f, 0.0f, 0.0f},
+    {POWER_CFG_DCDC_CONTROL_MODE, {0}, {0}, {0}, 0.0f, 0.0f},
     {0}
 };
 
@@ -107,18 +107,8 @@ void DCDCControl_Init(DCDCControlController *p)
     p->Loop.ILoop.OutMin = p->Config.DutyMin;
     p->Loop.ILoop.Integral = 0.0f;
 
-    p->Loop.V75LoopDivider = p->Config.V75LoopDivider;
     p->Loop.InvV75LoopDivider = 1.0f / (float)p->Config.V75LoopDivider;
-    p->Loop.V75Target = p->Config.V75Target;
-    p->Loop.V75RefMin = p->Config.V75RefMin;
-    p->Loop.V75RefMax = p->Config.V75RefMax;
-    p->Loop.V75FFMin = p->Config.V75FFMin;
-    p->Loop.V400AvgSamples = p->Config.V400AvgSamples;
     p->Loop.InvV400AvgSamples = 1.0f / (float)p->Config.V400AvgSamples;
-    p->Loop.DutyFFEnable = p->Config.DutyFFEnable;
-    p->Loop.IRefMaxSS = p->Config.IRefMaxSS;
-    p->Loop.IRefMax = p->Config.IRefMax;
-    p->Loop.IRefMin = p->Config.IRefMin;
 
     p->State.V75Ref = p->Config.V75Target;
     p->State.V400Ref = p->Config.V400Target;
@@ -159,9 +149,9 @@ void DCDCControl_Enable(DCDCControlController *p)
     if (p->Loop.ControlMode == DCDC_MODE_DUAL_LOOP)
     {
         // 两级解耦闭环：收紧软启动限流上限，中环积分预置为当前电感电流，V75Ref 从实测 V_75 起步。
-        p->State.IRefLimit = p->Loop.IRefMaxSS;
+        p->State.IRefLimit = p->Config.IRefMaxSS;
         p->Loop.V75Loop.OutMax = p->State.IRefLimit;
-        p->Loop.V75Loop.Integral = ControlMath_Clamp(iL, p->Loop.IRefMin, p->State.IRefLimit);
+        p->Loop.V75Loop.Integral = ControlMath_Clamp(iL, p->Config.IRefMin, p->State.IRefLimit);
         p->State.V75Ref = v75;
         p->State.IRef = p->Loop.V75Loop.Integral;
     }
@@ -169,8 +159,8 @@ void DCDCControl_Enable(DCDCControlController *p)
     {
         // 单电流环：清零中环积分，开放额定电流限幅，在线电流给定从当前电感电流无扰起步。
         p->Loop.V75Loop.Integral = 0.0f;
-        p->State.IRefLimit = p->Loop.IRefMax;
-        p->State.IRef = ControlMath_Clamp(iL, p->Loop.IRefMin, p->Loop.IRefMax);
+        p->State.IRefLimit = p->Config.IRefMax;
+        p->State.IRef = ControlMath_Clamp(iL, p->Config.IRefMin, p->Config.IRefMax);
     }
 
     p->State.VIn = vIn;
@@ -205,7 +195,7 @@ void DCDCControl_Disable(DCDCControlController *p)
 void DCDCControl_EnableV400Loop(DCDCControlController *p)
 {
     p->State.V400LoopEnable = 0U;
-    p->Loop.V400Loop.Integral = ControlMath_Clamp(p->State.V75Ref - p->Loop.V75Target,
+    p->Loop.V400Loop.Integral = ControlMath_Clamp(p->State.V75Ref - p->Config.V75Target,
                                                   p->Loop.V400Loop.OutMin, p->Loop.V400Loop.OutMax);
     p->State.V75Delta = p->Loop.V400Loop.Integral;
     p->State.V400AvgReady = 0U;                                 // 等待投入后的下一轮新鲜整周期 V_400 均值。
@@ -255,7 +245,7 @@ void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc)
     {
         // V_75 电压中环：每 10 拍累加平均后以 5 kHz 更新电感电流给定。
         p->State.V75Sum += v75;
-        if (++p->State.V75LoopCount >= p->Loop.V75LoopDivider)
+        if (++p->State.V75LoopCount >= p->Config.V75LoopDivider)
         {
             p->State.V75LoopCount = 0U;
             p->State.V75 = p->State.V75Sum * p->Loop.InvV75LoopDivider;
@@ -273,7 +263,7 @@ void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc)
         // 单电流环：旁路 V_75 电压中环，刷新瞬时观测值并对在线电流给定限幅。
         p->State.V75 = v75;
         p->State.ILimitActive = 0U;
-        iRef = ControlMath_Clamp(p->State.IRef, p->Loop.IRefMin, p->State.IRefLimit);
+        iRef = ControlMath_Clamp(p->State.IRef, p->Config.IRefMin, p->State.IRefLimit);
         p->State.IRef = iRef;
     }
 
@@ -309,7 +299,7 @@ void DCDCControl_AccumV400(DCDCControlController *p, volatile ADCSample *adc)
     // 预留控制侧滤波处理位置（下方已执行整周期 500 拍算术平均滤除 100 Hz 纹波）。
 
     p->State.V400Sum += v400;
-    if (++p->State.V400Count >= p->Loop.V400AvgSamples)
+    if (++p->State.V400Count >= p->Config.V400AvgSamples)
     {
         p->State.V400Count = 0U;
         p->State.V400Avg = p->State.V400Sum * p->Loop.InvV400AvgSamples;
@@ -332,8 +322,8 @@ void DCDCControl_SlowStep(DCDCControlController *p)
 
     p->State.V400AvgReady = 0U;
     p->State.V75Delta = DCDCPI_Step(&p->Loop.V400Loop, p->State.V400Ref - p->State.V400Avg);
-    p->State.V75Ref = ControlMath_Clamp(p->Loop.V75Target + p->State.V75Delta,
-                                        p->Loop.V75RefMin, p->Loop.V75RefMax);
+    p->State.V75Ref = ControlMath_Clamp(p->Config.V75Target + p->State.V75Delta,
+                                        p->Config.V75RefMin, p->Config.V75RefMax);
 }
 
 /**
@@ -394,11 +384,11 @@ static float DCDCControl_CalcDutyFF(const DCDCControlController *p, float vIn, f
 {
     float v75Eff;
 
-    if (p->Loop.DutyFFEnable == 0U)
+    if (p->Config.DutyFFEnable == 0U)
     {
         return 0.0f;
     }
 
-    v75Eff = (v75 > p->Loop.V75FFMin) ? v75 : p->Loop.V75FFMin;
+    v75Eff = (v75 > p->Config.V75FFMin) ? v75 : p->Config.V75FFMin;
     return ControlMath_Clamp(1.0f - (vIn / v75Eff), 0.0f, p->Loop.ILoop.OutMax);
 }

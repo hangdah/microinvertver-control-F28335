@@ -52,10 +52,13 @@
 
 ---
 
-### 第三档：结构级瘦身（中后期可选）
+### 第三档：结构级瘦身（已完成）
 
-**目标**：进一步降低结构体样板厚度与调试观测门槛（涉及结构体/接口调整，建议在闭环调通后再评估）。
+**目标**：进一步降低结构体样板厚度、消除伪通用分支并降低 CCS 调试观测门槛。
 
-- [ ] **消除 `Config` → `Loop/PWM` 纯标量拷贝**：`Loop/PWM` 仅保留需要预计算的离散系数（如 `KiTs`、`C1/C2/C3/Ce`、`TBPRD`、`InvTBPRD`）及状态变量，限幅/目标/前馈增益直接读取 `Config`，兼顾结构精简与 CCS 在线调参便利性。
-- [ ] **解耦 Boost 与 LLC 驱动分支**：按实际控制量分别清晰表达 Boost（调占空比）与 LLC（调频率），消除 `dcdc_drive.c` 内频繁的 `if (p->Module == EPWM_DRIVE_1)` 分支判断。
-- [ ] **统一调试观测视图**：按需提供聚合观测结构体（存放核心模块指针或关键监控量），在 CCS Watch 中一键展开观察整机状态。
+- [x] **消除 `Config` → `Loop/PWM` 纯标量拷贝**：
+  - `dcdc_control.h/.c`：`DCDCControlLoop` 移除 10 个纯标量拷贝字段，仅保留锁存模式 `ControlMode`、三层 `DCDCPI`（含 `KiTs` 与积分器）及两个预计算倒数 `InvV75LoopDivider`/`InvV400AvgSamples`。
+  - `inverter_control.h/.c`：`InverterControlLoop` 移除 7 个纯标量拷贝字段，仅保留 `VLoop`（QPR 离散系数与状态）与 `SineRef`（旋转正弦状态），增益与限幅直接读 `Config` 支持在线微调。
+  - `inverter_drive.h/.c`：`InverterPwmValues` 移除 3 个限幅冗余拷贝字段，严格保留 `ModulationMode` 生效锁存以保证与正弦表格式及载波相位一致。
+- [x] **解耦 Boost 与 LLC 驱动分支**：在 `dcdc_drive.h/.c` 中拆出语义直白的 `BoostDrive_Init/Start/Disable/SetDuty()` 与 `LLCDrive_Init/Start/Disable/SetPeriod()`，彻底消除内部 `if (p->Module == ...)` 伪通用分支，同时按规范保留 `EPWMDriveController` 双句柄与 `EPWM1_SetDuty()`/`EPWM2_SetDuty()`/`EPWM2_SetPeriod()` 包装接口。
+- [x] **统一调试观测视图**：在 `power_app.h/.c` 新增全局 `PowerDebugView g_power_debug`（在 `PowerApp_Init()` 中一次性绑定全部 8 个模块指针，运行期零开销），在 CCS Expressions 中添加 `g_power_debug` 即可一键展开整机全部配置与运行状态。

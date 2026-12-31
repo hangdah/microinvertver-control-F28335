@@ -107,12 +107,9 @@ static void Inverter_PWMValues_Init(InverterController *p)
     // 使用取整后的周期计算实际载波、正弦频率，便于调试观察。
     p->PWM.FrequencyHz = config->CPUFrequencyHz / (2.0f * (float)p->PWM.TBPRD);
     p->PWM.SineFrequencyHz = p->PWM.FrequencyHz / (float)INVERTER_SINE_TABLE_POINTS;
-    p->PWM.EPWM3DeadTime = (Uint16)(deadTime3 + 0.5f);          // 保存计数、模式和限幅，运行中 ISR 使用这份已生效参数。
+    p->PWM.EPWM3DeadTime = (Uint16)(deadTime3 + 0.5f);          // 保存计数和生效模式，限幅标量运行期直接读取 Config。
     p->PWM.EPWM4DeadTime = (Uint16)(deadTime4 + 0.5f);
     p->PWM.ModulationMode = config->ModulationMode;
-    p->PWM.ModulationMax = config->ModulationMax;
-    p->PWM.DutyMin = config->DutyMin;
-    p->PWM.DutyMax = config->DutyMax;
 }
 
 /**
@@ -331,8 +328,8 @@ void Inverter_SetModulation(InverterController *p, float modulation)
 
     if (p->PWM.ModulationMode == INVERTER_MODULATION_UNIPOLAR)
     {
-        // 普通单极性：直接按生效调制度上限限幅，ePWM3 调制，ePWM4 按半周固定电平。
-        modulation = ControlMath_ClampSym(modulation, p->PWM.ModulationMax);
+        // 普通单极性：直接按配置调制度上限限幅，ePWM3 调制，ePWM4 按半周固定电平。
+        modulation = ControlMath_ClampSym(modulation, p->Config.ModulationMax);
 
         if (modulation >= 0.0f)
         {
@@ -352,7 +349,7 @@ void Inverter_SetModulation(InverterController *p, float modulation)
     else
     {
         // 单极性倍频：将 m ∈ [-1, 1] 映射到占空比 duty = 0.5 + 0.5 * m，配合 180° 反相载波。
-        float duty = ControlMath_Clamp(0.5f + 0.5f * modulation, p->PWM.DutyMin, p->PWM.DutyMax);
+        float duty = ControlMath_Clamp(0.5f + 0.5f * modulation, p->Config.DutyMin, p->Config.DutyMax);
 
         compare = (Uint16)((float)p->PWM.TBPRD * duty);
         EPwm3Regs.CMPA.half.CMPA = compare;

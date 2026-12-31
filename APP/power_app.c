@@ -30,6 +30,8 @@ extern Uint16 RamfuncsLoadStart;                                // 链接文件�
 extern Uint16 RamfuncsLoadSize;                                 // 链接文件提供的 RAM 函数搬运长度。
 extern Uint16 RamfuncsRunStart;                                 // 链接文件提供的 RAM 运行起始地址。
 
+PowerDebugView g_power_debug;                                   // CCS 统一调试观测聚合视图（初始化时绑定各模块句柄）。
+
 static Uint16 power_app_led_ticks = 0U;                         // 5 ms 后台状态灯闪烁计数。
 
 static void MCU_Init(void);
@@ -47,12 +49,22 @@ void PowerApp_Init(void)
     EPWM_TimeBase_Freeze();                                     // 冻结时基，避免配置过程中发波。
     Interrupt_Init();                                           // 重置中断，随后绑定 ADC 和 Timer1 入口。
 
-    EPWMDrive_Init(GetEPWM1DriveHandle());                      // 初始化 Boost，保持输出封锁。
-    EPWMDrive_Init(GetEPWM2DriveHandle());                      // 初始化 LLC，保持输出封锁。
+    BoostDrive_Init();                                          // 初始化 Boost（ePWM1），保持输出封锁。
+    LLCDrive_Init();                                            // 初始化 LLC（ePWM2），保持输出封锁。
     Inverter_Init(GetInverterHandle());                         // 保留正弦表，禁止逆变器自动启动。
     DCDCControl_Init(GetDCDCControlHandle());                   // 换算 DC-DC 双环参数，闭环保持关闭。
     InverterControl_Init(GetInverterControlHandle());           // 换算逆变 QPR/正弦参数，闭环保持关闭。
     Microinverter_StateM_Init(GetMicroinverterStateMHandle());  // 初始化整机状态机，不解除输出封锁。
+
+    // 绑定全局调试观测视图指针，运行期零额外 CPU 开销，方便 CCS 单入口展开全部状态。
+    g_power_debug.StateM          = GetMicroinverterStateMHandle();
+    g_power_debug.BoostDrive      = GetEPWM1DriveHandle();
+    g_power_debug.LLCDrive        = GetEPWM2DriveHandle();
+    g_power_debug.DCDCControl     = GetDCDCControlHandle();
+    g_power_debug.InverterDrive   = GetInverterHandle();
+    g_power_debug.InverterControl = GetInverterControlHandle();
+    g_power_debug.ADCSample       = GetADCSampleHandle();
+    g_power_debug.ADCZeroCalib    = GetADCZeroCalibHandle();
 
     LED_Init();
     Key_Init();                                                 // 初始化 3x3 矩阵键盘（GPIO48~50 / GPIO12~14）。
@@ -76,8 +88,8 @@ void PowerApp_Start(void)
     if ((EPwm1Regs.TZFLG.bit.OST == 0U) || (EPwm2Regs.TZFLG.bit.OST == 0U) ||
         (EPwm3Regs.TZFLG.bit.OST == 0U) || (EPwm4Regs.TZFLG.bit.OST == 0U))
     {
-        EPWMDrive_Disable(GetEPWM1DriveHandle());
-        EPWMDrive_Disable(GetEPWM2DriveHandle());
+        BoostDrive_Disable();
+        LLCDrive_Disable();
         Inverter_Disable(GetInverterHandle());
         return;
     }

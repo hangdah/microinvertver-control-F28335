@@ -52,18 +52,11 @@ typedef struct
     float ModulationMax;                                        // 调制度 m 对称限幅
 } InverterControlConfig;
 
-// 初始化换算后的生效参数和内部状态，ISR 只读取此段，不直接读取待应用的 Config。
+// 初始化换算后的离散系数和内部状态；纯标量增益与限幅直接读取 Config，支持调试在线微调。
 typedef struct
 {
-    InverterQPR VLoop;                                          // 电压外环 QPR 控制器
+    InverterQPR VLoop;                                          // 电压外环 QPR 控制器（含离散系数与谐振状态）
     InverterSineRef SineRef;                                    // 50 Hz 单位正弦参考发生器
-    float VRefPeak;                                             // 生效的输出电压目标峰值，V
-    float ILOutFeedforwardGain;                                 // 生效的输出电流前馈增益
-    float IRefMax;                                              // 生效的内环电感电流参考对称限幅，A
-    float ILoopKp;                                              // 生效的电流内环 P 增益，V/A
-    float VOutFeedforwardGain;                                  // 生效的输出电压前馈增益
-    float VBusMin;                                              // 生效的母线电压下限，V
-    float ModulationMax;                                        // 生效的调制度对称限幅
 } InverterControlLoop;
 
 // Timer1、前台与 SEQ2 中断共享的运行状态及 CCS 观测变量；volatile 保证每次实际读取。

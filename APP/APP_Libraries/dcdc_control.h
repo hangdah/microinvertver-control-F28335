@@ -54,25 +54,15 @@ typedef struct
     float DutyMin;                                              // 占空比下限
 } DCDCControlConfig;
 
-// 初始化换算结果，ISR 只读取这部分生效参数，不读取待应用的 Config。
+// 初始化换算结果与控制器内部状态，仅保留离散系数、预计算倒数、锁存模式与积分器，不重复拷贝 Config 标量。
 typedef struct
 {
-    DCDCControlMode ControlMode;                                // 当前已生效的闭环工作模式
+    DCDCControlMode ControlMode;                                // 当前已生效的闭环工作模式（Init/Enable 时锁存）
     DCDCPI V400Loop;                                            // V_400 慢速外外环，输出 V_75 微调量
     DCDCPI V75Loop;                                             // V_75 电压中环，输出电感电流给定
     DCDCPI ILoop;                                               // I_L 电流内环，叠加前馈后输出占空比
-    Uint16 V75LoopDivider;                                      // 生效的 V_75 中环分频计数
-    float InvV75LoopDivider;                                    // V_75 中环平均使用的分频倒数
-    float V75Target;                                            // 生效的 75 V 标称目标，V
-    float V75RefMin;                                            // 生效的 V_75 安全钳位下限，V
-    float V75RefMax;                                            // 生效的 V_75 安全钳位上限，V
-    float V75FFMin;                                             // 生效的占空比前馈 V_75 防除零下限，V
-    Uint16 V400AvgSamples;                                      // 生效的 V_400 整周期累加拍数
-    float InvV400AvgSamples;                                    // V_400 整周期平均倒数
-    Uint16 DutyFFEnable;                                        // 生效的占空比前馈使能标志
-    float IRefMaxSS;                                            // 生效的软启动限流上限，A
-    float IRefMax;                                              // 生效的额定电流给定上限，A
-    float IRefMin;                                              // 生效的电流给定下限，A
+    float InvV75LoopDivider;                                    // V_75 中环平均使用的分频倒数（1 / Config.V75LoopDivider）
+    float InvV400AvgSamples;                                    // V_400 整周期平均倒数（1 / Config.V400AvgSamples）
 } DCDCControlLoop;
 
 // Timer1、SEQ1 与 SEQ2 中断共享状态；volatile 保证每次实际读取字段值。

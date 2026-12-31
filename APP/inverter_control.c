@@ -92,15 +92,6 @@ void InverterControl_Init(InverterControlController *p)
     p->Loop.SineRef.SinVal = 0.0f;
     p->Loop.SineRef.CosVal = 1.0f;
 
-    // 复制其余生效参数，运行中 ISR 不读取待应用的 Config。
-    p->Loop.VRefPeak = p->Config.VRefPeak;
-    p->Loop.ILOutFeedforwardGain = p->Config.ILOutFeedforwardGain;
-    p->Loop.IRefMax = p->Config.IRefMax;
-    p->Loop.ILoopKp = p->Config.ILoopKp;
-    p->Loop.VOutFeedforwardGain = p->Config.VOutFeedforwardGain;
-    p->Loop.VBusMin = p->Config.VBusMin;
-    p->Loop.ModulationMax = p->Config.ModulationMax;
-
     p->State.AmplitudeScale = 0.0f;
     p->State.VRef = 0.0f;
     p->State.VOut = 0.0f;
@@ -201,24 +192,24 @@ void InverterControl_Step(InverterControlController *p, volatile ADCSample *adc)
     // 2. 预留控制侧滤波/平均处理位置（如需对 V_400 / V_out / I_L_inv / I_L_out 预处理，可在此处添加）。
 
     // 3. 生成当前拍 50 Hz 正弦参考电压 V_Ref，随后推进正交相位至下一拍。
-    vRef = p->Loop.VRefPeak * p->State.AmplitudeScale * p->Loop.SineRef.SinVal;
+    vRef = p->Config.VRefPeak * p->State.AmplitudeScale * p->Loop.SineRef.SinVal;
     InverterSineRef_Advance(&p->Loop.SineRef);
 
     // 4. 电压外环：QPR 控制器根据电压误差 (V_Ref - V_out) 输出电容电流参考。
     qprOut = InverterQPR_Step(&p->Loop.VLoop, vRef - vOut);
 
     // 5. 叠加输出电流前馈 (Gain * I_L_out) 并做内环电感电流参考对称限幅。
-    iRef = ControlMath_ClampSym(qprOut + p->Loop.ILOutFeedforwardGain * iLOut, p->Loop.IRefMax);
+    iRef = ControlMath_ClampSym(qprOut + p->Config.ILOutFeedforwardGain * iLOut, p->Config.IRefMax);
 
     // 6. 电流内环：P 控制器根据电感电流误差 (I_ref - I_L_inv) 输出桥臂补偿电压。
-    iLoopOut = p->Loop.ILoopKp * (iRef - iLInv);
+    iLoopOut = p->Config.ILoopKp * (iRef - iLInv);
 
     // 7. 叠加输出电压前馈 (+ V_out * K_ff_v)。
-    vInvRef = iLoopOut + p->Loop.VOutFeedforwardGain * vOut;
+    vInvRef = iLoopOut + p->Config.VOutFeedforwardGain * vOut;
 
     // 8. 除以母线电压 V_400 归一化得到调制度 m，带母线下限防除零并对称限幅。
-    vBusEff = (vBus > p->Loop.VBusMin) ? vBus : p->Loop.VBusMin;
-    modulation = ControlMath_ClampSym(vInvRef / vBusEff, p->Loop.ModulationMax);
+    vBusEff = (vBus > p->Config.VBusMin) ? vBus : p->Config.VBusMin;
+    modulation = ControlMath_ClampSym(vInvRef / vBusEff, p->Config.ModulationMax);
 
     // 9. 刷新 CCS 观测状态。
     p->State.VBus = vBus;

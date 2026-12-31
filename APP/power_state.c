@@ -222,12 +222,12 @@ static void StateMDisableAll(MicroinverterStateMController *p)
     DCDCControl_Disable(GetDCDCControlHandle());
     InverterControl_Disable(GetInverterControlHandle());
     // Boost 和 LLC 各占一路 ePWM，逆变桥的 ePWM3 和 ePWM4 由同一接口封锁。
-    EPWMDrive_Disable(GetEPWM1DriveHandle());
-    EPWMDrive_Disable(GetEPWM2DriveHandle());
+    BoostDrive_Disable();
+    LLCDrive_Disable();
     Inverter_Disable(GetInverterHandle());
     // 在 OST 封锁期间装载零给定，避免下次解封时沿用停机前的占空比。
-    EPWM1_SetDuty(0.0f);
-    EPWM2_SetPeriod(p->Config.LLCStartTBPRD);
+    BoostDrive_SetDuty(0.0f);
+    LLCDrive_SetPeriod(p->Config.LLCStartTBPRD);
 
     // 停机后各级均从零重新爬升。
     for (i = 0U; i < RISE_STEP_COUNT; i++)
@@ -270,7 +270,7 @@ static void StateMApplyLLCPeriod(const MicroinverterStateMController *p)
 {
     Uint16 period = p->Config.LLCStartTBPRD
                   + (Uint16)(p->Config.LLCDeltaTBPRD * p->State.Ref[RISE_LLC] + 0.5f);
-    EPWM2_SetPeriod(period);
+    LLCDrive_SetPeriod(period);
 }
 
 /**
@@ -380,7 +380,7 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
     // 先以零占空比启动 Boost，下一拍开始爬升。
     if ((step == RISE_BOOST) && (GetEPWM1DriveHandle()->State.Running == 0U))
     {
-        EPWMDrive_Start(GetEPWM1DriveHandle());
+        BoostDrive_Start();
         return;
     }
 
@@ -390,12 +390,9 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
     switch (step)
     {
         case RISE_BOOST:
-        {
-            EPWMDriveController *boost = GetEPWM1DriveHandle();
             // Config.Duty 保留开环目标，最后一拍 Ref 为 1，后续级不再改写 Boost。
-            EPWMDrive_SetDuty(boost, boost->Config.Duty * p->State.Ref[RISE_BOOST]);
+            BoostDrive_SetDuty(GetEPWM1DriveHandle()->Config.Duty * p->State.Ref[RISE_BOOST]);
             break;
-        }
         case RISE_LLC:
             StateMApplyLLCPeriod(p);
             break;
@@ -414,7 +411,7 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
     if (step == RISE_BOOST)
     {
         // 起始周期已在封锁期间装载，切入 LLC 时解封一次，下一拍开始降频。
-        EPWMDrive_Start(GetEPWM2DriveHandle());
+        LLCDrive_Start();
         p->State.RiseStep = RISE_LLC;
     }
     else if (step == RISE_LLC)
@@ -447,7 +444,7 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
     {
         if (GetEPWM1DriveHandle()->State.Running == 0U)
         {
-            EPWMDrive_Start(GetEPWM1DriveHandle());
+            BoostDrive_Start();
             DCDCControl_Enable(dcdc);
             p->State.BoostIRefStart = dcdc->State.IRef;
             return;
@@ -467,7 +464,7 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
     // 方案一（两级解耦）闭环软启动：首拍以收紧限流 IRefMaxSS 解封 Boost 并切入 V_75 + I_L 闭环。
     if ((step == RISE_BOOST) && (GetEPWM1DriveHandle()->State.Running == 0U))
     {
-        EPWMDrive_Start(GetEPWM1DriveHandle());
+        BoostDrive_Start();
         DCDCControl_Enable(dcdc);
         p->State.BoostV75Start = dcdc->State.V75Ref;
         return;
@@ -496,8 +493,8 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
 
         case RISE_INVERTER:
             // 逆变幅值从 0 线性升至 1.0，同时将 Boost 限流上限由 IRefMaxSS 平滑放开至额定 IRefMax。
-            dcdc->State.IRefLimit = dcdc->Loop.IRefMaxSS
-                                  + (dcdc->Loop.IRefMax - dcdc->Loop.IRefMaxSS) * p->State.Ref[RISE_INVERTER];
+            dcdc->State.IRefLimit = dcdc->Config.IRefMaxSS
+                                  + (dcdc->Config.IRefMax - dcdc->Config.IRefMaxSS) * p->State.Ref[RISE_INVERTER];
             GetInverterControlHandle()->State.AmplitudeScale = p->State.Ref[RISE_INVERTER];
             break;
     }
@@ -510,7 +507,7 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
     if (step == RISE_BOOST)
     {
         // V_75 斜坡到位后解封 LLC，下一拍开始倍频降频充电。
-        EPWMDrive_Start(GetEPWM2DriveHandle());
+        LLCDrive_Start();
         p->State.RiseStep = RISE_LLC;
     }
     else if (step == RISE_LLC)
@@ -541,8 +538,8 @@ static void StateMRiseDirect(MicroinverterStateMController *p)
     // 先在封锁下提交目标，留一拍让比较值、AQ 和周期影子寄存器生效。
     if (p->State.StepTicks == 0U)
     {
-        EPWM1_SetDuty(GetEPWM1DriveHandle()->Config.Duty);
-        EPWM2_SetPeriod(GetEPWM2DriveHandle()->PWM.TBPRD);
+        BoostDrive_SetDuty(GetEPWM1DriveHandle()->Config.Duty);
+        LLCDrive_SetPeriod(GetEPWM2DriveHandle()->PWM.TBPRD);
         p->State.StepTicks = 1U;
         return;
     }
@@ -555,8 +552,8 @@ static void StateMRiseDirect(MicroinverterStateMController *p)
 
     // 从正弦零点按完整调制度查表，Boost 和 LLC 已在上一拍装载目标值。
     GetInverterHandle()->State.AmplitudeScale = 1.0f;
-    EPWMDrive_Start(GetEPWM1DriveHandle());
-    EPWMDrive_Start(GetEPWM2DriveHandle());
+    BoostDrive_Start();
+    LLCDrive_Start();
     for (i = 0U; i < RISE_STEP_COUNT; i++)
     {
         p->State.Ref[i] = 1.0f;

@@ -43,10 +43,7 @@ typedef struct
     Uint16 EPWM4DeadTime;                                       // ePWM4 双沿死区的 TBCLK 计数
     float FrequencyHz;                                          // TBPRD 取整后的实际载波频率
     float SineFrequencyHz;                                      // 实际载波频率 / 查表点数
-    InverterModulationMode ModulationMode;                      // 当前已生效模式
-    float ModulationMax;                                        // 初始化时保存的生效限幅，ISR 不读取待应用配置
-    float DutyMin;                                              // 当前生效的倍频占空比下限
-    float DutyMax;                                              // 当前生效的倍频占空比上限
+    InverterModulationMode ModulationMode;                      // 当前已生效模式（与正弦表格式及载波相位锁存一致）
 } InverterPwmValues;
 
 // 前台与 ISR 共享状态，volatile 保证程序每次实际读取字段值。
