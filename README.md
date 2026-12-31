@@ -58,22 +58,22 @@ ADC 工作在双排序器独立运行（`SEQ_CASC = 0`）、同步采样模式�
 
 ```text
 main.c                       程序入口
-└─ APP/power_app.c           系统初始化、时基和中断启动、后台任务
-   ├─ APP/dcdc_drive.c       ePWM1/2 共用驱动，分别管理 Boost 和 LLC
-   ├─ APP/dcdc_control.c     DC-DC 三层解耦闭环（V_400 慢速外外环 + V_75 中环 + I_L 内环与占空比前馈）及单 Boost 电流环，默认关闭
-   ├─ APP/inverter_drive.c         ePWM3/4 初始化、正弦表生成、调制度写入及 50 kHz 查表步进（由 ADC SEQ2 中断调度）
-   ├─ APP/inverter_control.c 逆变双闭环控制（50 Hz 离网 QPR 电压外环 + 多路前馈 + P 电流内环，默认关闭，由 ADC SEQ2 中断调度）
-   ├─ APP/power_state.c  整机五态调度、软启动模式选择和正常停机，Err 留空
-   ├─ APP/adc.c              SEQ1/SEQ2 双排序器配置和独立采样中断入口
-   │  └─ APP/adc_sample.c    八路原始码读取、引脚电压换算与瞬时物理量映射
-   └─ APP/timer1.c           Timer1 配置和慢速中断入口
+├─ APP/power_app.c           系统初始化、全局调试视图绑定、时基和中断启动
+│  ├─ APP/dcdc_drive.c       Boost（ePWM1）与 LLC（ePWM2）解耦驱动
+│  ├─ APP/dcdc_control.c     DC-DC 三层解耦闭环（V_400 慢速外外环 + V_75 中环 + I_L 内环与占空比前馈）及单 Boost 电流环，默认关闭
+│  ├─ APP/inverter_drive.c   ePWM3/4 初始化、正弦表生成、调制度写入及 50 kHz 查表步进（由 ADC SEQ2 中断调度）
+│  ├─ APP/inverter_control.c 逆变双闭环控制（50 Hz 离网 QPR 电压外环 + 多路前馈 + P 电流内环，默认关闭，由 ADC SEQ2 中断调度）
+│  ├─ APP/power_state.c      整机五态调度、软启动模式选择和急停/复位联锁
+│  ├─ APP/adc.c              SEQ1/SEQ2 双排序器配置和独立采样中断入口
+│  │  └─ APP/adc_sample.c    八路原始码读取、引脚电压换算与零偏自校准
+│  └─ APP/timer1.c           Timer1 配置和 5 ms 慢速中断入口
+└─ APP/power_bg.c            5 ms 后台非实时任务（矩阵键盘扫描与 LED3～LED5 状态指示）
 APP/epwm.c                   底层 ePWM 外设配置
-APP/APP_Libraries/           模块头文件与句柄定义
+APP/APP_Libraries/           模块头文件、集中参数配置（power_config.h）与句柄定义
 DSP2833x_Librsries/          芯片支持代码、启动代码和链接文件
 ```
 
-主流程依次调用 `PowerApp_Init()`、`PowerApp_Start()`，随后循环执行 `PowerApp_BackgroundTask()`。
-后台任务暂时留空，不轮询占空比或解除输出封锁。各模块的对象名、获取接口和中断读写关系见[句柄结构](#句柄结构)。
+主流程依次调用 `PowerApp_Init()`、`PowerApp_Start()`，随后循环执行 `PowerBg_Task()`（5 ms 后台非实时任务：矩阵键盘扫描与 LED3～LED5 状态指示，不执行闭环控制或直接解除功率封锁）。各模块的对象名、获取接口和中断读写关系见[句柄结构](#句柄结构)。
 
 ## ePWM 时基与载波相位同步
 

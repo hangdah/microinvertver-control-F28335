@@ -15,14 +15,15 @@
     epwm4B: HB
  */
 #include "power_app.h"
+#include "power_bg.h"
 
 void main(void)
 {
-    PowerApp_Init();                 // 初始化系统、功率级、ADC 和定时器。
+    PowerApp_Init();                 // 初始化系统、功率级、ADC、定时器与后台模块。
     PowerApp_Start();                // 启动时基、采样和定时器中断。
 
     for (;;)
     {
-        PowerApp_BackgroundTask();   // 预留后台任务。
+        PowerBg_Task();              // 5 ms 后台非实时任务（矩阵键盘扫描与 LED3～LED5 状态指示）。
     }
 }
