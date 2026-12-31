@@ -6,28 +6,30 @@
 
 #include "inverter_control.h"
 #include "inverter_drive.h"
+#include "power_config.h"
+#include "control_math.h"
 #include <math.h>
 
 #define INVERTER_CONTROL_TWO_PI  6.2831853f
 
-// 默认值在程序装载时建立；QPR、P 增益、前馈增益与限幅均为占位值，须按仿真与硬件实测整定。
+// 默认值统一来自 power_config.h；修改参数请在 power_config.h 中调整。
 static InverterControlController inverter_control_controller =
 {
     // InverterControlConfig Config
     {
-        50000.0f,       // SEQ2 中断频率，Hz
-        50.0f,          // 离网输出基波频率，Hz
-        311.127f,       // 离网输出电压目标峰值，V（220 Vrms * sqrt(2)）
-        0.05f,          // 电压外环 QPR 比例增益 Kp，A/V（待整定）
-        20.0f,          // 电压外环 QPR 谐振增益 Kr，A/V（待整定）
-        6.2831853f,     // 电压外环 QPR 截止角频率 wc，rad/s（对应 1 Hz，待整定）
-        10.0f,          // 电压外环 QPR 输出对称限幅，A（待整定）
-        1.0f,           // 输出电流 I_L_out 前馈增益 Gain（待整定）
-        15.0f,          // 合成内环电感电流参考对称限幅，A（待整定）
-        5.0f,           // 电流内环 P 控制器比例增益，V/A（待整定）
-        1.0f,           // 输出电压 V_out 前馈增益
-        50.0f,          // 母线电压除法防除零下限，V（待按工作母线调整）
-        0.95f           // 调制度 m 对称限幅
+        POWER_CFG_ISR_FREQ_HZ,
+        POWER_CFG_INV_SINE_FREQ_HZ,
+        POWER_CFG_INV_VREF_PEAK,
+        POWER_CFG_INV_VLOOP_KP,
+        POWER_CFG_INV_VLOOP_KR,
+        POWER_CFG_INV_VLOOP_WC,
+        POWER_CFG_INV_QPR_OUT_MAX,
+        POWER_CFG_INV_ILOUT_FF_GAIN,
+        POWER_CFG_INV_IREF_MAX,
+        POWER_CFG_INV_ILOOP_KP,
+        POWER_CFG_INV_VOUT_FF_GAIN,
+        POWER_CFG_INV_VBUS_MIN,
+        POWER_CFG_INV_CTRL_MOD_MAX
     },
     {{0}},              // InverterControlLoop Loop：初始化时换算
     {0}                 // InverterControlRunState State：闭环默认关闭
@@ -35,7 +37,6 @@ static InverterControlController inverter_control_controller =
 
 static float InverterQPR_Step(InverterQPR *qpr, float error);
 static void InverterSineRef_Advance(InverterSineRef *s);
-static float InverterControl_Clamp(float value, float minVal, float maxVal);
 
 // 50 kHz 中断与停机路径调用的函数放入 RAM 运行，Flash 构建由系统入口完成函数搬运。
 #pragma CODE_SECTION(GetInverterControlHandle, ".TI.ramfunc")
@@ -44,7 +45,6 @@ static float InverterControl_Clamp(float value, float minVal, float maxVal);
 #pragma CODE_SECTION(InverterControl_UpdatePWM, ".TI.ramfunc")
 #pragma CODE_SECTION(InverterQPR_Step, ".TI.ramfunc")
 #pragma CODE_SECTION(InverterSineRef_Advance, ".TI.ramfunc")
-#pragma CODE_SECTION(InverterControl_Clamp, ".TI.ramfunc")
 
 /**
  * @brief 获取逆变闭环控制的静态句柄。
@@ -208,8 +208,7 @@ void InverterControl_Step(InverterControlController *p, volatile ADCSample *adc)
     qprOut = InverterQPR_Step(&p->Loop.VLoop, vRef - vOut);
 
     // 5. 叠加输出电流前馈 (Gain * I_L_out) 并做内环电感电流参考对称限幅。
-    iRef = InverterControl_Clamp(qprOut + p->Loop.ILOutFeedforwardGain * iLOut,
-                                 -p->Loop.IRefMax, p->Loop.IRefMax);
+    iRef = ControlMath_ClampSym(qprOut + p->Loop.ILOutFeedforwardGain * iLOut, p->Loop.IRefMax);
 
     // 6. 电流内环：P 控制器根据电感电流误差 (I_ref - I_L_inv) 输出桥臂补偿电压。
     iLoopOut = p->Loop.ILoopKp * (iRef - iLInv);
@@ -219,8 +218,7 @@ void InverterControl_Step(InverterControlController *p, volatile ADCSample *adc)
 
     // 8. 除以母线电压 V_400 归一化得到调制度 m，带母线下限防除零并对称限幅。
     vBusEff = (vBus > p->Loop.VBusMin) ? vBus : p->Loop.VBusMin;
-    modulation = InverterControl_Clamp(vInvRef / vBusEff,
-                                       -p->Loop.ModulationMax, p->Loop.ModulationMax);
+    modulation = ControlMath_ClampSym(vInvRef / vBusEff, p->Loop.ModulationMax);
 
     // 9. 刷新 CCS 观测状态。
     p->State.VBus = vBus;
@@ -306,24 +304,4 @@ static void InverterSineRef_Advance(InverterSineRef *s)
 
     s->SinVal = sinNext * norm;
     s->CosVal = cosNext * norm;
-}
-
-/**
- * @brief 将输入浮点量限幅到 [minVal, maxVal]。
- * @param[in] value 待限幅值。
- * @param[in] minVal 下限。
- * @param[in] maxVal 上限。
- * @return 限幅后的结果。
- */
-static float InverterControl_Clamp(float value, float minVal, float maxVal)
-{
-    if (value > maxVal)
-    {
-        return maxVal;
-    }
-    if (value < minVal)
-    {
-        return minVal;
-    }
-    return value;
 }

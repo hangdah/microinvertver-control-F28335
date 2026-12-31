@@ -1,0 +1,61 @@
+# 微型逆变器工程代码精简分析与三档路线图
+
+> **适用工程**：TMS320F28335 Boost + LLC + Inverter 整机闭环控制工程（`microinvertver-control-F28335`）
+> **核心原则**：保留现有“驱动 / 控制 / 状态机 / 采样”清晰分层与中断调度框架（50 kHz SEQ1/SEQ2 + 5 ms Timer1 + 主循环非实时任务），以最小风险逐步消除冗余噪音、重复逻辑与分散配置。
+
+---
+
+## 一、复杂度来源诊断
+
+当前工程整体架构方向合理，但因从原模板逐步演进，叠加了以下 5 类复杂度来源：
+
+1. **大量未使用的遗留文件与死代码（噪音占比最高）**
+   - `APP/` 目录下存在 6 组未被 `main.c` → `power_app.c` 主链路引用的外设/工具文件（`dac`、`exit`、`mppt`、`sci`、`sfra`、`timer0`），占据应用层源码三分之一以上。
+   - 活跃文件中残留大量死代码：`epwm.c` 含未使用的 `EPWM3_Init`～`EPWM6_Init` 与 12 个 `SetCompare` 函数（且与 `inverter_drive.c` 中的 ePWM3/4 初始化并存易混淆）；`inverter_drive.c` 残留废弃的 `Inverter_BackgroundTask()` 及 `AutoStart`/`StartupDelay*` 逻辑；`dcdc_drive.c` 残留未调用的 `EPWMDrive_BackgroundTask()`。
+2. **整机可调参数分散在多个 `.c` 文件**
+   - 系统时钟（150 MHz）、采样/开关频率（50/150/300 kHz）、死区、8 路 ADC 标定系数与零偏窗口、DC-DC/逆变 PI/QPR 增益与限幅、状态机启动模式与斜坡拍数分别散落在 6 个 `.c` 文件的静态初值中，切换测试工况时需要多文件逐一查找。
+3. **同类实现重复与抽象错位**
+   - `inverter_drive.c` 中开环 `Inverter_UpdatePWM()` 与闭环 `Inverter_SetModulation()` 存在两份几乎相同的 ePWM3/4 调制写寄存器代码；开环 `SineTable[1000]`（4 KB RAM）与闭环 `InverterSineRef`（16 B）两套正弦生成并存。
+   - `dcdc_drive.c` 将调占空比的 Boost 与调频率的 LLC 合并在同一结构体，造成大量 `if (p->Module == EPWM_DRIVE_1)` 分支判断。
+   - `Clamp` 限幅函数在多个控制模块内重复实现，`adc_sample.c` 的 5 路零偏校验与回写平铺展开。
+4. **状态机过重与跳闸检查分散**
+   - `power_state.c` 同时包含 3 种启动模式 × 2 种 DCDC 模式，斜坡步进、LLC 降频公式和同步失败回退多处重复；OST 跳闸检测分散在 `power_state.c`、`inverter_drive.c`、`inverter_control.c` 多处。
+5. **三段结构体字段重复拷贝与多句柄样板**
+   - 各模块 `Config` → `Loop/PWM` → `State` 三段结构中存在大量纯标量原样复制（例如 `dcdc_control.h` 复制 11 项、`inverter_control.h` 复制 7 项），既增加结构体与 `Init()` 长度，也增加 CCS Watch 调试时挂接多个静态对象的心智负担。
+
+---
+
+## 二、三档精简路线图
+
+### 第一档：零风险清理 + 参数集中化（当前实施基线）
+
+**目标**：不改变任何硬件控制、中断时序和默认参数值，优先消除阅读噪音并实现整机参数集中管理。
+
+- [x] **归档未引用文件**：将未接入主流程的 6 对 `.c`/`.h` 文件（`dac`、`exit`、`mppt`、`sci`、`sfra`、`timer0`）移入根目录 `Archive/`，通过 `.gitignore` 白名单纳入 Git 追踪，并在 `.cproject` 中排除出 CCS 构建。
+- [x] **清理活跃模块死代码**：
+  - `epwm.c/.h`：删除未调用的 `EPWM3_Init`～`EPWM6_Init`、12 个 `EPwmXA/B_SetCompare`、`EPWM_SoftwareSync()`、`EPWM_TimeBase_Start()` 及无效头文件引用。
+  - `inverter_drive.c/.h`：删除废弃的 `Inverter_BackgroundTask()` 及 `AutoStart`/`StartupTicks`/`StartupDelayMs`/`StartupDelayTicks`。
+  - `dcdc_drive.c/.h`：删除未调用的 `EPWMDrive_BackgroundTask()`。
+- [x] **新增 `APP/APP_Libraries/power_config.h`**：集中定义系统时钟与中断周期、三级 PWM 参数、8 路 ADC 标定与零偏窗口、DC-DC 与逆变闭环控制参数、状态机模式与时序拍数，所有业务 `.c` 仅通过宏装载默认初值。
+- [x] **固化开发约束**：在 `AGENTS.md` 中明确规定“需要用户管理的参数必须写入 `power_config.h`”。
+
+---
+
+### 第二档：消除重复实现与局部重构（已完成）
+
+**目标**：保持现有模块边界和外部接口不变，消除明显代码重复并压平冗长函数。
+
+- [x] **合并逆变 PWM 调制写入**：遵循 `AGENTS.md` 保留原 `SineTable` 格式不变，将开环 `Inverter_Step()` 表值换算为有符号调制度后统一复用 `Inverter_SetModulation()`，移除重复的 `Inverter_UpdatePWM()`（`Inverter_Init()` / `Inverter_Disable()` 同样统一调用 `Inverter_SetModulation(p, 0.0f)`）。*注：若后续确认不再需要正弦表，可再单独评估复用 `InverterSineRef` 省去 4 KB RAM。*
+- [x] **精简 `power_state.c` 软启动骨架**：抽取 `StateMEnterState()`、`StateMAdvanceRamp()`、`StateMApplyLLCPeriod()` 与 `StateMStartInverterOrAbort()` 四个内部辅助函数（全部置于 `.TI.ramfunc`），消除开环/闭环/直接启动中的重复斜坡计数、LLC 降频公式与同步失败回退路径。
+- [x] **表驱动化 ADC 零偏校准**：用 5 项 `adc_zero_calib_items` 通道描述表配合循环替代 `adc_sample.c` 中 5 段重复的窗口校验与 `Offset` 回写；用 `ADCZeroCalib_ResetState()` 合并 `Init`/`Start` 的重复状态清零；用内联 `ADCSample_UpdateChannel()` 合并 8 路采样换算。
+- [x] **提取极简 `control_math.h`**：在 `APP/APP_Libraries/control_math.h` 提供内联 `ControlMath_Clamp()` 与 `ControlMath_ClampSym()`，替换 `dcdc_control.c`、`inverter_control.c` 与 `inverter_drive.c` 中重复的限幅逻辑。
+
+---
+
+### 第三档：结构级瘦身（中后期可选）
+
+**目标**：进一步降低结构体样板厚度与调试观测门槛（涉及结构体/接口调整，建议在闭环调通后再评估）。
+
+- [ ] **消除 `Config` → `Loop/PWM` 纯标量拷贝**：`Loop/PWM` 仅保留需要预计算的离散系数（如 `KiTs`、`C1/C2/C3/Ce`、`TBPRD`、`InvTBPRD`）及状态变量，限幅/目标/前馈增益直接读取 `Config`，兼顾结构精简与 CCS 在线调参便利性。
+- [ ] **解耦 Boost 与 LLC 驱动分支**：按实际控制量分别清晰表达 Boost（调占空比）与 LLC（调频率），消除 `dcdc_drive.c` 内频繁的 `if (p->Module == EPWM_DRIVE_1)` 分支判断。
+- [ ] **统一调试观测视图**：按需提供聚合观测结构体（存放核心模块指针或关键监控量），在 CCS Watch 中一键展开观察整机状态。

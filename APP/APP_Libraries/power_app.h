@@ -7,13 +7,14 @@
 #ifndef APP_APP_LIBRARIES_POWER_APP_H_
 #define APP_APP_LIBRARIES_POWER_APP_H_
 
-// 同时提供 ePWM1/2 句柄以及按通道设置占空比的接口。
+// 同时提供 ePWM1/2 句柄、按通道设置占空比的接口以及整机集中配置宏。
 #include "dcdc_drive.h"
+#include "power_config.h"
 
 /* 1：Flash 启动，复制 RAM 函数并调用 InitFlash；0：RAM 启动。
- * 此选择必须与工程的实际链接布局一致。 */
+ * 此选择必须与工程的实际链接布局一致，默认值统一维护在 power_config.h。 */
 #ifndef POWER_APP_FLASH_ENABLE
-#define POWER_APP_FLASH_ENABLE 1
+#define POWER_APP_FLASH_ENABLE POWER_CFG_FLASH_ENABLE
 #endif
 
 /**

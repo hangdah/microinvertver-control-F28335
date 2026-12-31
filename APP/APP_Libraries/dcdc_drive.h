@@ -94,14 +94,6 @@ void EPWMDrive_Start(EPWMDriveController *p);
 void EPWMDrive_Disable(EPWMDriveController *p);
 
 /**
- * @brief                    应用 State.Duty 并同步 Trip 停机状态。
- * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
- * @return                   无。
- * @note                     在主循环中调用，不会自动解除输出封锁。
- */
-void EPWMDrive_BackgroundTask(EPWMDriveController *p);
-
-/**
  * @brief                    设置该功率级的在线占空比。
  * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
  * @param[in] duty           占空比比例值，例如 0.5f 表示 50%。

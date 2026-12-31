@@ -20,9 +20,6 @@
 #include "led.h"
 #include "key.h"
 
-// Timer1 的配置单位分别为 MHz 和微秒，时钟参数应与系统实际配置一致。
-#define POWER_APP_CPU_FREQ_MHZ          150.0f
-#define POWER_APP_TIMER1_PERIOD_US      5000.0f
 // LED 闪烁周期节拍（5 ms/拍）：600 拍为 40/60/200 的公倍数，回绕不跳相。
 #define POWER_APP_LED_TICK_WRAP         600U
 #define POWER_APP_LED_FAST_HALF_TICKS   20U         // 100 ms 半周期（INIT 校准 / WAIT 起机倒计时）
@@ -64,7 +61,7 @@ void PowerApp_Init(void)
     ADC_Init();                                                 // 先准备 SEQ1/SEQ2 和中断入口，再配置触发源。
     EPWM1_ADCTrigger_Init();                                    // 配置 ePWM1 零点 SOCA 触发 SEQ1，时基仍冻结。
     EPWM3_ADCTrigger_Init();                                    // 配置 ePWM3 峰值 SOCB 触发 SEQ2，时基仍冻结。
-    Timer1_Init(POWER_APP_CPU_FREQ_MHZ, POWER_APP_TIMER1_PERIOD_US);
+    Timer1_Init(POWER_CFG_CPU_FREQ_MHZ, POWER_CFG_TIMER1_PERIOD_US);
 }
 
 /**

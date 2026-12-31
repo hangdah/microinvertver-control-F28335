@@ -6,43 +6,44 @@
 
 #include "dcdc_control.h"
 #include "dcdc_drive.h"
+#include "power_config.h"
+#include "control_math.h"
 
-// 默认值在程序装载时建立；PI 参数、电流目标与限幅均为占位值，须按硬件参数整定。
+// 默认值统一来自 power_config.h；修改参数请在 power_config.h 中调整。
 static DCDCControlController dcdc_control_controller =
 {
     // DCDCControlConfig Config
     {
-        DCDC_MODE_DUAL_LOOP, // 默认两级解耦三层闭环，可切为 DCDC_MODE_CURRENT_LOOP 单电流环
-        50000.0f,            // SEQ1 / SEQ2 中断频率，Hz
-        10U,                 // V_75 电压中环 10 分频，5 kHz
-        0.2f,                // V_75 电压中环 Kp，A/V（待整定）
-        20.0f,               // V_75 电压中环 Ki，A/(V·s)（待整定）
-        75.0f,               // 75 V 中间母线标称目标电压，V
-        70.0f,               // V_75 在线参考安全钳位下限，V
-        80.0f,               // V_75 在线参考安全钳位上限，V
-        15.0f,               // 占空比前馈 V_75 防除零下限，V
-        500U,                // V_400 整周期累加拍数（500 拍 = 10 ms，精确滤除 100 Hz 二次纹波）
-        0.02f,               // V_400 慢速修正外外环 Kp，V/V（待整定）
-        0.5f,                // V_400 慢速修正外外环 Ki，V/(V·s)（待整定）
-        400.0f,              // 400 V 直流母线稳态目标，V
-        0.01f,               // I_L 电流内环 Kp，1/A（待整定）
-        20.0f,               // I_L 电流内环 Ki，1/(A·s)（待整定）
-        1U,                  // 使能理想占空比前馈 D_ff = 1 - V_in / V_75
-        1.0f,                // 单电流环稳态电感电流目标，A（待整定）
-        1.0f,                // 软启动阶段限流上限，A（待按额定电流 20%～30% 修改）
-        3.0f,                // 额定电感电流给定上限，A（待按额定功率修改）
-        0.0f,                // 电感电流给定下限，A（>= 0 防止同步 Boost 反向倒灌）
-        0.7f,                // Boost 占空比上限
-        0.05f                // Boost 占空比下限
+        POWER_CFG_DCDC_CONTROL_MODE,
+        POWER_CFG_ISR_FREQ_HZ,
+        POWER_CFG_DCDC_V75_LOOP_DIVIDER,
+        POWER_CFG_DCDC_V75_KP,
+        POWER_CFG_DCDC_V75_KI,
+        POWER_CFG_DCDC_V75_TARGET,
+        POWER_CFG_DCDC_V75_REF_MIN,
+        POWER_CFG_DCDC_V75_REF_MAX,
+        POWER_CFG_DCDC_V75_FF_MIN,
+        POWER_CFG_DCDC_V400_AVG_SAMPLES,
+        POWER_CFG_DCDC_V400_KP,
+        POWER_CFG_DCDC_V400_KI,
+        POWER_CFG_DCDC_V400_TARGET,
+        POWER_CFG_DCDC_I_KP,
+        POWER_CFG_DCDC_I_KI,
+        POWER_CFG_DCDC_DUTY_FF_ENABLE,
+        POWER_CFG_DCDC_I_REF_TARGET,
+        POWER_CFG_DCDC_I_REF_MAX_SS,
+        POWER_CFG_DCDC_I_REF_MAX,
+        POWER_CFG_DCDC_I_REF_MIN,
+        POWER_CFG_DCDC_DUTY_MAX,
+        POWER_CFG_DCDC_DUTY_MIN
     },
-    {DCDC_MODE_DUAL_LOOP, {0}, {0}, {0}, 0U, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0U, 0.0f, 0U, 0.0f, 0.0f, 0.0f},
+    {POWER_CFG_DCDC_CONTROL_MODE, {0}, {0}, {0}, 0U, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0U, 0.0f, 0U, 0.0f, 0.0f, 0.0f},
     {0}
 };
 
 static float DCDCPI_Step(DCDCPI *pi, float error);
 static float DCDCPI_StepWithFF(DCDCPI *pi, float error, float ff);
 static float DCDCControl_CalcDutyFF(const DCDCControlController *p, float vIn, float v75);
-static float DCDCControl_Clamp(float value, float minVal, float maxVal);
 
 // 50 kHz（SEQ1/SEQ2）与 5 ms（Timer1）中断路径调用的函数均放入片内 RAM 运行。
 #pragma CODE_SECTION(GetDCDCControlHandle, ".TI.ramfunc")
@@ -57,7 +58,6 @@ static float DCDCControl_Clamp(float value, float minVal, float maxVal);
 #pragma CODE_SECTION(DCDCPI_Step, ".TI.ramfunc")
 #pragma CODE_SECTION(DCDCPI_StepWithFF, ".TI.ramfunc")
 #pragma CODE_SECTION(DCDCControl_CalcDutyFF, ".TI.ramfunc")
-#pragma CODE_SECTION(DCDCControl_Clamp, ".TI.ramfunc")
 
 /**
  * @brief 获取 DC-DC 闭环的静态句柄。
@@ -145,7 +145,7 @@ void DCDCControl_Enable(DCDCControlController *p)
     float v75 = adc->V_75.ActualValue;
     float iL = adc->I_L.ActualValue;
     float dff = DCDCControl_CalcDutyFF(p, vIn, v75);
-    float currDuty = DCDCControl_Clamp(GetEPWM1DriveHandle()->PWM.Duty,
+    float currDuty = ControlMath_Clamp(GetEPWM1DriveHandle()->PWM.Duty,
                                        p->Loop.ILoop.OutMin, p->Loop.ILoop.OutMax);
 
     p->State.Enable = 0U;                                       // 预置期间禁止 SEQ1 进入闭环。
@@ -161,7 +161,7 @@ void DCDCControl_Enable(DCDCControlController *p)
         // 两级解耦闭环：收紧软启动限流上限，中环积分预置为当前电感电流，V75Ref 从实测 V_75 起步。
         p->State.IRefLimit = p->Loop.IRefMaxSS;
         p->Loop.V75Loop.OutMax = p->State.IRefLimit;
-        p->Loop.V75Loop.Integral = DCDCControl_Clamp(iL, p->Loop.IRefMin, p->State.IRefLimit);
+        p->Loop.V75Loop.Integral = ControlMath_Clamp(iL, p->Loop.IRefMin, p->State.IRefLimit);
         p->State.V75Ref = v75;
         p->State.IRef = p->Loop.V75Loop.Integral;
     }
@@ -170,7 +170,7 @@ void DCDCControl_Enable(DCDCControlController *p)
         // 单电流环：清零中环积分，开放额定电流限幅，在线电流给定从当前电感电流无扰起步。
         p->Loop.V75Loop.Integral = 0.0f;
         p->State.IRefLimit = p->Loop.IRefMax;
-        p->State.IRef = DCDCControl_Clamp(iL, p->Loop.IRefMin, p->Loop.IRefMax);
+        p->State.IRef = ControlMath_Clamp(iL, p->Loop.IRefMin, p->Loop.IRefMax);
     }
 
     p->State.VIn = vIn;
@@ -205,7 +205,7 @@ void DCDCControl_Disable(DCDCControlController *p)
 void DCDCControl_EnableV400Loop(DCDCControlController *p)
 {
     p->State.V400LoopEnable = 0U;
-    p->Loop.V400Loop.Integral = DCDCControl_Clamp(p->State.V75Ref - p->Loop.V75Target,
+    p->Loop.V400Loop.Integral = ControlMath_Clamp(p->State.V75Ref - p->Loop.V75Target,
                                                   p->Loop.V400Loop.OutMin, p->Loop.V400Loop.OutMax);
     p->State.V75Delta = p->Loop.V400Loop.Integral;
     p->State.V400AvgReady = 0U;                                 // 等待投入后的下一轮新鲜整周期 V_400 均值。
@@ -273,7 +273,7 @@ void DCDCControl_Step(DCDCControlController *p, volatile ADCSample *adc)
         // 单电流环：旁路 V_75 电压中环，刷新瞬时观测值并对在线电流给定限幅。
         p->State.V75 = v75;
         p->State.ILimitActive = 0U;
-        iRef = DCDCControl_Clamp(p->State.IRef, p->Loop.IRefMin, p->State.IRefLimit);
+        iRef = ControlMath_Clamp(p->State.IRef, p->Loop.IRefMin, p->State.IRefLimit);
         p->State.IRef = iRef;
     }
 
@@ -332,7 +332,7 @@ void DCDCControl_SlowStep(DCDCControlController *p)
 
     p->State.V400AvgReady = 0U;
     p->State.V75Delta = DCDCPI_Step(&p->Loop.V400Loop, p->State.V400Ref - p->State.V400Avg);
-    p->State.V75Ref = DCDCControl_Clamp(p->Loop.V75Target + p->State.V75Delta,
+    p->State.V75Ref = ControlMath_Clamp(p->Loop.V75Target + p->State.V75Delta,
                                         p->Loop.V75RefMin, p->Loop.V75RefMax);
 }
 
@@ -400,25 +400,5 @@ static float DCDCControl_CalcDutyFF(const DCDCControlController *p, float vIn, f
     }
 
     v75Eff = (v75 > p->Loop.V75FFMin) ? v75 : p->Loop.V75FFMin;
-    return DCDCControl_Clamp(1.0f - (vIn / v75Eff), 0.0f, p->Loop.ILoop.OutMax);
-}
-
-/**
- * @brief 将浮点量限幅到 [minVal, maxVal]。
- * @param[in] value 待限幅值。
- * @param[in] minVal 下限。
- * @param[in] maxVal 上限。
- * @return 限幅后的结果。
- */
-static float DCDCControl_Clamp(float value, float minVal, float maxVal)
-{
-    if (value > maxVal)
-    {
-        return maxVal;
-    }
-    if (value < minVal)
-    {
-        return minVal;
-    }
-    return value;
+    return ControlMath_Clamp(1.0f - (vIn / v75Eff), 0.0f, p->Loop.ILoop.OutMax);
 }

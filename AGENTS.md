@@ -15,6 +15,7 @@
 - 接入闭环前先确认各级控制分工、反馈信号、采样时序和控制周期。原有 PI/SMC/MPPT 按需评估复用，未经明确要求不批量删除或重构。
 - `power_app.c/.h` 仅负责系统与三级功率级调度；`dcdc_drive.c/.h` 以两个独立的 `EPWMDriveController` 管理 ePWM1/2，`inverter_drive.c/.h` 以 `InverterController` 管理 ePWM3/4。逆变移植依据为 `inverter.md`，参考 ePWM1/ePWM2 必须映射到本工程 ePWM3/ePWM4。句柄生效模式、正弦表格式、初始比较值和 ePWM4 相位须保持一致；未经明确要求不启用其他 ADC 触发源。
 - 逆变参数位于句柄的 `Config` 中，初始化换算到 `PWM`，前台和 ISR 通过同一对象的 `State` 协作。修改配置后须先冻结时基、关闭中断，再重新初始化；不通过宏或分散变量绕开句柄。
+- **整机可调参数集中管理**：所有需要用户管理、整定或按工况切换的参数（包括系统时钟与中断周期、三级 PWM 频率/占空比/死区/调制模式、八路 ADC 标定系数与零偏窗口、DC-DC 与逆变闭环控制增益/目标/限幅、状态机启动模式与延时/斜坡拍数，以及后续新增的软件保护阈值与延时等）必须统一集中定义在 `APP/APP_Libraries/power_config.h` 中；各业务 `.c` 文件仅通过引用 `power_config.h` 的宏初始化句柄默认配置，禁止在业务 `.c` 文件中直接硬编码需要用户管理的可调参数。
 - ePWM1/2 同样使用 `Config` / `PWM` / `State`；初始占空比位于 `Config.Duty`，在线给定位于 `State.Duty`。保留 `EPWM1_SetDuty()` / `EPWM2_SetDuty()` 包装接口，不恢复分散的 `EPWM1_Duty` / `EPWM2_Duty` 全局变量。原模板旧控制文件 `function.c/.h` 已移除。
 - 上电初始化期间保持各级功率输出关断。新增功率级时明确各级使能、启动斜坡、停机及故障联动关断；现有 `PWM_Disable()` 仅关断 ePWM1。
 - 修改 PWM、ADC、时钟、同步、Trip-Zone 或中断前确认上下文与用途，记录新增或修改的变量、参数和函数，并评估执行时间。
@@ -25,7 +26,7 @@
 
 ## Project Structure & Module Organization
 
-This repository is a Code Composer Studio (CCS) project for the TMS320F28335, moving from open-loop operation to system-level closed-loop control of Boost, LLC and Inverter stages. `main.c` calls the application startup and a reserved background task in `APP/power_app.c`. Legacy `APP/function.c` has been removed. Peripherals live in `APP/`, with public declarations in `APP/APP_Libraries/`. Device-support sources, linker command files, assembly startup code, and `IQmath.lib` are under `DSP2833x_Librsries/`. CCS metadata is stored in `.project`, `.cproject`, and `.ccsproject`; the target connection is defined by `targetConfigs/TMS320F28335.ccxml`. Treat `Debug/` as generated build output.
+This repository is a Code Composer Studio (CCS) project for the TMS320F28335, moving from open-loop operation to system-level closed-loop control of Boost, LLC and Inverter stages. `main.c` calls the application startup and a reserved background task in `APP/power_app.c`. Legacy `APP/function.c` has been removed, and currently unused peripheral/utility modules (`dac`, `exit`, `mppt`, `sci`, `sfra`, `timer0`) are archived in `Archive/` (excluded from CCS builds in `.cproject`, tracked in Git via `.gitignore`). Active peripherals and controllers live in `APP/`, with public declarations and the centralized parameter file `power_config.h` in `APP/APP_Libraries/`. Device-support sources, linker command files, assembly startup code, and `IQmath.lib` are under `DSP2833x_Librsries/`. CCS metadata is stored in `.project`, `.cproject`, and `.ccsproject`; the target connection is defined by `targetConfigs/TMS320F28335.ccxml`. Treat `Debug/` as generated build output.
 
 ## Build, Test, and Development Commands
 

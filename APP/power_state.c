@@ -5,6 +5,7 @@
  */
 
 #include "power_state.h"
+#include "power_config.h"
 #include "adc_sample.h"
 #include "dcdc_control.h"
 #include "dcdc_drive.h"
@@ -16,8 +17,11 @@
 static MicroinverterStateMController microinverter_stateM;
 
 // 内部函数声明
-static void StateMEnterWait(MicroinverterStateMController *p);
+static void StateMEnterState(MicroinverterStateMController *p, MicroinverterState nextState);
 static void StateMDisableAll(MicroinverterStateMController *p);
+static Uint16 StateMAdvanceRamp(MicroinverterStateMController *p, MicroinverterRiseStep step);
+static void StateMApplyLLCPeriod(const MicroinverterStateMController *p);
+static Uint16 StateMStartInverterOrAbort(MicroinverterStateMController *p);
 
 static void StateMInit(MicroinverterStateMController *p);
 static void StateMWait(MicroinverterStateMController *p);
@@ -28,6 +32,17 @@ static void StateMErr(MicroinverterStateMController *p);
 static void StateMRiseOpenLoop(MicroinverterStateMController *p);
 static void StateMRiseClosedLoop(MicroinverterStateMController *p);
 static void StateMRiseDirect(MicroinverterStateMController *p);
+
+// 5 ms 调度与软启动路径调用的函数放入片内 RAM 运行。
+#pragma CODE_SECTION(Microinverter_StateM, ".TI.ramfunc")
+#pragma CODE_SECTION(StateMEnterState, ".TI.ramfunc")
+#pragma CODE_SECTION(StateMDisableAll, ".TI.ramfunc")
+#pragma CODE_SECTION(StateMAdvanceRamp, ".TI.ramfunc")
+#pragma CODE_SECTION(StateMApplyLLCPeriod, ".TI.ramfunc")
+#pragma CODE_SECTION(StateMStartInverterOrAbort, ".TI.ramfunc")
+#pragma CODE_SECTION(StateMRise, ".TI.ramfunc")
+#pragma CODE_SECTION(StateMRiseOpenLoop, ".TI.ramfunc")
+#pragma CODE_SECTION(StateMRiseClosedLoop, ".TI.ramfunc")
 
 // 对外接口
 /**
@@ -49,14 +64,14 @@ void Microinverter_StateM_Init(MicroinverterStateMController *p)
     Uint16 i;
     Uint16 target = GetEPWM2DriveHandle()->PWM.TBPRD;
 
-    // 此时中断尚未开放，清除上次调试留下的给定和计数。
+    // 此时中断尚未开放，清除上次调试留下的给定和计数；默认配置统一来自 power_config.h。
     memset(p, 0, sizeof(*p));
-    p->Config.RiseMode = RISE_CLOSED_LOOP;          // RISE_CLOSED_LOOP 支持单电流环与方案一两级解耦闭环软启动
-    p->Config.CalibDelayTicks = 20U;                // 上电等待 100 ms 预充稳态后启动 20 ms 零偏自校准
-    p->Config.WaitTicks = 300U;                     // 连续等待 1.5 s
-    p->Config.RampTicks[RISE_BOOST] = 200U;         // Boost 软启动 1 s
-    p->Config.RampTicks[RISE_LLC] = 100U;           // LLC 软启动 0.5 s
-    p->Config.RampTicks[RISE_INVERTER] = 200U;      // 逆变幅值软启动 1 s
+    p->Config.RiseMode = POWER_CFG_STATE_RISE_MODE;
+    p->Config.CalibDelayTicks = POWER_CFG_STATE_CALIB_DELAY_TICKS;
+    p->Config.WaitTicks = POWER_CFG_STATE_WAIT_TICKS;
+    p->Config.RampTicks[RISE_BOOST] = POWER_CFG_STATE_RAMP_BOOST_TICKS;
+    p->Config.RampTicks[RISE_LLC] = POWER_CFG_STATE_RAMP_LLC_TICKS;
+    p->Config.RampTicks[RISE_INVERTER] = POWER_CFG_STATE_RAMP_INV_TICKS;
 
     // LLC 倍频启动对应目标周期的一半，奇数向上取整，避免起始频率超过两倍。
     p->Config.LLCStartTBPRD = (target >> 1) + (target & 1U);
@@ -77,7 +92,6 @@ void Microinverter_StateM_Init(MicroinverterStateMController *p)
  * @param[in,out] p 整机句柄，状态处理函数按需更新运行进度和下一状态。
  * @return 无。
  */
-#pragma CODE_SECTION(Microinverter_StateM, ".TI.ramfunc")
 void Microinverter_StateM(MicroinverterStateMController *p)
 {
     // 1. 最高优先级响应急停请求：关闭全部闭环、封锁四路 PWM 并锁定在 ERR 态，禁止直接重开。
@@ -87,10 +101,7 @@ void Microinverter_StateM(MicroinverterStateMController *p)
         p->State.ResetRequest = 0U;
         p->State.RunEnable = 0U;
         StateMDisableAll(p);
-        p->State.WaitTicks = 0U;
-        p->State.StepTicks = 0U;
-        p->State.RiseStep = RISE_BOOST;
-        p->State.StateM = MICRO_STATE_ERR;
+        StateMEnterState(p, MICRO_STATE_ERR);
         return;
     }
 
@@ -101,10 +112,7 @@ void Microinverter_StateM(MicroinverterStateMController *p)
         p->State.RunEnable = 0U;
         StateMDisableAll(p);
         ADCSample_ZeroCalib_Init();
-        p->State.WaitTicks = 0U;
-        p->State.StepTicks = 0U;
-        p->State.RiseStep = RISE_BOOST;
-        p->State.StateM = MICRO_STATE_INIT;
+        StateMEnterState(p, MICRO_STATE_INIT);
         return;
     }
 
@@ -188,16 +196,17 @@ void Microinverter_StateM_RequestReset(MicroinverterStateMController *p)
 
 // 内部函数实现
 /**
- * @brief 上电或正常停机后进入 Wait，保留运行许可。
- * @param[in,out] p 整机句柄，清零等待和软启动计数，将起始级设为 Boost。
+ * @brief 清零等待和软启动计数、重置起始级为 Boost 并切换到目标状态。
+ * @param[in,out] p 整机句柄，清零进度计数并更新 StateM。
+ * @param[in] nextState 要切换进入的目标状态。
  * @return 无。
  */
-static void StateMEnterWait(MicroinverterStateMController *p)
+static void StateMEnterState(MicroinverterStateMController *p, MicroinverterState nextState)
 {
     p->State.WaitTicks = 0U;                       // Wait 中起机条件连续满足的拍数
     p->State.StepTicks = 0U;                       // Rise 中当前级已用的总拍数
     p->State.RiseStep = RISE_BOOST;
-    p->State.StateM = MICRO_STATE_WAIT;
+    p->State.StateM = nextState;
 }
 
 /**
@@ -227,6 +236,58 @@ static void StateMDisableAll(MicroinverterStateMController *p)
     }
     p->State.BoostIRefStart = 0.0f;
     p->State.BoostV75Start = 0.0f;
+}
+
+/**
+ * @brief 推进指定功率级软启动一拍并更新归一化进度 Ref[step]（0～1）；满拍时清零 StepTicks。
+ * @param[in,out] p 整机句柄，递增 StepTicks 并刷新 Ref[step]。
+ * @param[in] step 当前推进的功率级编号。
+ * @return 1 表示当前级已到达最后一拍（Ref 已置 1.0f），0 表示仍在爬升中。
+ */
+static Uint16 StateMAdvanceRamp(MicroinverterStateMController *p, MicroinverterRiseStep step)
+{
+    Uint16 ticks = ++p->State.StepTicks;
+
+    if (ticks < p->Config.RampTicks[step])
+    {
+        // 用已用拍数乘以每拍增量，避免逐拍累加浮点误差。
+        p->State.Ref[step] = (float)ticks * p->Config.RampStep[step];
+        return 0U;
+    }
+
+    // 最后一拍直接写入 1.0 消除舍入误差，并清零计数准备切换下一级。
+    p->State.Ref[step] = 1.0f;
+    p->State.StepTicks = 0U;
+    return 1U;
+}
+
+/**
+ * @brief 按当前 LLC 软启动进度将周期从倍频起始值线性增加至目标谐振周期。
+ * @param[in] p 整机句柄，读取 LLC 起始周期、差值与 Ref[RISE_LLC]。
+ * @return 无。
+ */
+static void StateMApplyLLCPeriod(const MicroinverterStateMController *p)
+{
+    Uint16 period = p->Config.LLCStartTBPRD
+                  + (Uint16)(p->Config.LLCDeltaTBPRD * p->State.Ref[RISE_LLC] + 0.5f);
+    EPWM2_SetPeriod(period);
+}
+
+/**
+ * @brief 校验载波同步并解封逆变桥；若同步未就绪则立即撤销许可、全封锁并回到 Wait。
+ * @param[in,out] p 整机句柄，同步失败时清零 RunEnable、全封锁并复位至 Wait。
+ * @return 1 表示逆变桥已解封，0 表示同步未就绪并已完成停机回退。
+ */
+static Uint16 StateMStartInverterOrAbort(MicroinverterStateMController *p)
+{
+    if (Inverter_Start(GetInverterHandle()) == 0U)
+    {
+        p->State.RunEnable = 0U;
+        StateMDisableAll(p);
+        StateMEnterState(p, MICRO_STATE_WAIT);
+        return 0U;
+    }
+    return 1U;
 }
 
 /**
@@ -267,7 +328,7 @@ static void StateMInit(MicroinverterStateMController *p)
     res = ADCSample_ZeroCalib_CheckDone();
     if (res == ADC_CALIB_PASS)
     {
-        StateMEnterWait(p);
+        StateMEnterState(p, MICRO_STATE_WAIT);
     }
     else if (res == ADC_CALIB_FAIL)
     {
@@ -311,13 +372,10 @@ static void StateMWait(MicroinverterStateMController *p)
  * @param[in,out] p 整机句柄，读取当前级拍数和每拍增量，更新进度和启动步骤，三级完成后进入 Run。
  * @return 无。
  */
-#pragma CODE_SECTION(StateMRiseOpenLoop, ".TI.ramfunc")
 static void StateMRiseOpenLoop(MicroinverterStateMController *p)
 {
     MicroinverterRiseStep step = p->State.RiseStep;
-    Uint16 rampTicks = p->Config.RampTicks[step];
-
-    Uint16 ticks;
+    Uint16 stepDone;
 
     // 先以零占空比启动 Boost，下一拍开始爬升。
     if ((step == RISE_BOOST) && (GetEPWM1DriveHandle()->State.Running == 0U))
@@ -326,21 +384,9 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
         return;
     }
 
-    ticks = ++p->State.StepTicks;
+    stepDone = StateMAdvanceRamp(p, step);
 
-    if (ticks < rampTicks)
-    {
-        // 用已用拍数乘以每拍增量，避免逐拍累加浮点误差。
-        // 进度条归一化
-        p->State.Ref[step] = (float)ticks * p->Config.RampStep[step];
-    }
-    else
-    {
-        // 最后一拍直接写入 1.0，消除舍入误差，下一拍再开始下一级。
-        p->State.Ref[step] = 1.0f;  // 这个Ref，是每一级软启动的进度条，1 = 100%
-    }
-
-    // 每拍只执行当前级的控制。首拍 ticks == 1U，末拍 ticks == rampTicks。
+    // 每拍只执行当前级的控制。
     switch (step)
     {
         case RISE_BOOST:
@@ -351,52 +397,37 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
             break;
         }
         case RISE_LLC:
-        {
-            // 周期从起始值增加到目标值，增量四舍五入到整数计数。
-            Uint16 period = p->Config.LLCStartTBPRD
-                          + (Uint16)(p->Config.LLCDeltaTBPRD * p->State.Ref[RISE_LLC] + 0.5f);
-            EPWM2_SetPeriod(period);
+            StateMApplyLLCPeriod(p);
             break;
-        }
         case RISE_INVERTER:
-        {
             // 正弦表已包含目标调制度，按进度从零恢复到完整幅值。
             GetInverterHandle()->State.AmplitudeScale = p->State.Ref[RISE_INVERTER];
             break;
-        }
     }
 
-    // 当前级处理完最后一拍的满量程给定后，才清零计数并切换步骤。
-    if (ticks < rampTicks)
+    // 当前级处理完最后一拍的满量程给定后，再切换步骤。
+    if (stepDone == 0U)
     {
         return;
     }
 
-    p->State.StepTicks = 0U;
     if (step == RISE_BOOST)
     {
-        // 起始周期已在封锁期间装载。只在切入 LLC 时解封一次，下一拍再增加周期。
+        // 起始周期已在封锁期间装载，切入 LLC 时解封一次，下一拍开始降频。
         EPWMDrive_Start(GetEPWM2DriveHandle());
+        p->State.RiseStep = RISE_LLC;
     }
     else if (step == RISE_LLC)
     {
-        // LLC 到达目标后先解封逆变桥，下一拍再增加正弦幅值。
-        if (Inverter_Start(GetInverterHandle()) == 0U)
+        // LLC 到达目标后先校验同步并解封逆变桥，下一拍再增加正弦幅值。
+        if (StateMStartInverterOrAbort(p) != 0U)
         {
-            // 同步未就绪时撤销许可，避免前两级继续运行或自动重试。
-            p->State.RunEnable = 0U;
-            StateMDisableAll(p);
-            StateMEnterWait(p);
-            return;
+            p->State.RiseStep = RISE_INVERTER;
         }
-    }
-    if (step == RISE_INVERTER)
-    {
-        p->State.StateM = MICRO_STATE_RUN;
     }
     else
     {
-        p->State.RiseStep = (MicroinverterRiseStep)(step + 1U);
+        p->State.StateM = MICRO_STATE_RUN;
     }
 }
 
@@ -405,13 +436,11 @@ static void StateMRiseOpenLoop(MicroinverterStateMController *p)
  * @param[in,out] p 整机句柄，按当前闭环模式推进各级启动进度、起始给定和运行状态。
  * @return 无。
  */
-#pragma CODE_SECTION(StateMRiseClosedLoop, ".TI.ramfunc")
 static void StateMRiseClosedLoop(MicroinverterStateMController *p)
 {
     DCDCControlController *dcdc = GetDCDCControlHandle();
     MicroinverterRiseStep step = p->State.RiseStep;
-    Uint16 rampTicks = p->Config.RampTicks[step];
-    Uint16 ticks;
+    Uint16 stepDone;
 
     // 单 Boost 电感电流环：仅解封 Boost 并斜坡推升 IRef，LLC 与逆变桥保持 OST 封锁。
     if (dcdc->Config.ControlMode == DCDC_MODE_CURRENT_LOOP)
@@ -424,18 +453,12 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
             return;
         }
 
-        ticks = ++p->State.StepTicks;
-        p->State.Ref[RISE_BOOST] = (ticks < rampTicks)
-                                 ? ((float)ticks * p->Config.RampStep[RISE_BOOST])
-                                 : 1.0f;
-
+        stepDone = StateMAdvanceRamp(p, RISE_BOOST);
         // 从切入瞬时电流线性斜坡推升至 Config.IRefTarget（内环步进内执行 [IRefMin, IRefLimit] 限幅）。
         dcdc->State.IRef = p->State.BoostIRefStart
                          + (dcdc->Config.IRefTarget - p->State.BoostIRefStart) * p->State.Ref[RISE_BOOST];
-
-        if (ticks >= rampTicks)
+        if (stepDone != 0U)
         {
-            p->State.StepTicks = 0U;
             p->State.StateM = MICRO_STATE_RUN;
         }
         return;
@@ -456,10 +479,7 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
         return;
     }
 
-    ticks = ++p->State.StepTicks;
-    p->State.Ref[step] = (ticks < rampTicks)
-                       ? ((float)ticks * p->Config.RampStep[step])
-                       : 1.0f;
+    stepDone = StateMAdvanceRamp(p, step);
 
     switch (step)
     {
@@ -470,13 +490,9 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
             break;
 
         case RISE_LLC:
-        {
             // 保持 Boost 稳住 V_75，LLC 从倍频 600 kHz 平滑降频至目标 300 kHz 给 400 V 副边充电。
-            Uint16 period = p->Config.LLCStartTBPRD
-                          + (Uint16)(p->Config.LLCDeltaTBPRD * p->State.Ref[RISE_LLC] + 0.5f);
-            EPWM2_SetPeriod(period);
+            StateMApplyLLCPeriod(p);
             break;
-        }
 
         case RISE_INVERTER:
             // 逆变幅值从 0 线性升至 1.0，同时将 Boost 限流上限由 IRefMaxSS 平滑放开至额定 IRefMax。
@@ -486,12 +502,11 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
             break;
     }
 
-    if (ticks < rampTicks)
+    if (stepDone == 0U)
     {
         return;
     }
 
-    p->State.StepTicks = 0U;
     if (step == RISE_BOOST)
     {
         // V_75 斜坡到位后解封 LLC，下一拍开始倍频降频充电。
@@ -501,16 +516,12 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
     else if (step == RISE_LLC)
     {
         // LLC 到达谐振目标后校验同步并解封逆变桥，使能逆变双闭环并无扰投入 V_400 慢速修正外外环。
-        if (Inverter_Start(GetInverterHandle()) == 0U)
+        if (StateMStartInverterOrAbort(p) != 0U)
         {
-            p->State.RunEnable = 0U;
-            StateMDisableAll(p);
-            StateMEnterWait(p);
-            return;
+            InverterControl_Enable(GetInverterControlHandle());
+            DCDCControl_EnableV400Loop(dcdc);
+            p->State.RiseStep = RISE_INVERTER;
         }
-        InverterControl_Enable(GetInverterControlHandle());
-        DCDCControl_EnableV400Loop(dcdc);
-        p->State.RiseStep = RISE_INVERTER;
     }
     else
     {
@@ -525,7 +536,6 @@ static void StateMRiseClosedLoop(MicroinverterStateMController *p)
  */
 static void StateMRiseDirect(MicroinverterStateMController *p)
 {
-    InverterController *inverter = GetInverterHandle();
     Uint16 i;
 
     // 先在封锁下提交目标，留一拍让比较值、AQ 和周期影子寄存器生效。
@@ -538,16 +548,13 @@ static void StateMRiseDirect(MicroinverterStateMController *p)
     }
 
     // 先由逆变驱动检查同步，失败时不解封任何一级。
-    if (Inverter_Start(inverter) == 0U)
+    if (StateMStartInverterOrAbort(p) == 0U)
     {
-        p->State.RunEnable = 0U;
-        StateMDisableAll(p);
-        StateMEnterWait(p);
         return;
     }
 
     // 从正弦零点按完整调制度查表，Boost 和 LLC 已在上一拍装载目标值。
-    inverter->State.AmplitudeScale = 1.0f;
+    GetInverterHandle()->State.AmplitudeScale = 1.0f;
     EPWMDrive_Start(GetEPWM1DriveHandle());
     EPWMDrive_Start(GetEPWM2DriveHandle());
     for (i = 0U; i < RISE_STEP_COUNT; i++)
@@ -564,14 +571,13 @@ static void StateMRiseDirect(MicroinverterStateMController *p)
  * @param[in,out] p 整机句柄，读取运行许可和软启动模式，更新启动进度及状态。
  * @return 无。
  */
-#pragma CODE_SECTION(StateMRise, ".TI.ramfunc")
 static void StateMRise(MicroinverterStateMController *p)
 {
     // 软启动中途停机，撤销三级给定，下次从 Boost 重新开始。
     if (p->State.RunEnable == 0U)
     {
         StateMDisableAll(p);
-        StateMEnterWait(p);
+        StateMEnterState(p, MICRO_STATE_WAIT);
         return;
     }
 
@@ -600,7 +606,7 @@ static void StateMRun(MicroinverterStateMController *p)
     if (p->State.RunEnable == 0U)
     {
         StateMDisableAll(p);
-        StateMEnterWait(p);
+        StateMEnterState(p, MICRO_STATE_WAIT);
     }
 }
 

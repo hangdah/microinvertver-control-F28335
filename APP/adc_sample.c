@@ -33,43 +33,68 @@
  */
 
 #include "adc_sample.h"
+#include "power_config.h"
+#include <string.h>
 
 static const float ADC_VOLTS_PER_COUNT = 3.0f / 4095.0f;  // 编译期计算每个采样码对应的电压（V）。
 
-// 实际值 = Gain × 引脚电压 + Offset。
-// Gain 为增益，1.0f 表示不缩放；Offset 为零点偏移，参与自校准的通道由上电自校准自动回写为 -Gain * ZeroVoltage。
+// 零偏自校准通道描述表项，用于统一执行零点窗口校验与 Offset 自动回写。
+typedef struct
+{
+    volatile ADCSampleChannel *Channel;         // 对应的采样通道对象
+    const float *ZeroMin;                       // 静态零点引脚电压下限指针，支持 CCS 在线修改 Config
+    const float *ZeroMax;                       // 静态零点引脚电压上限指针
+    Uint16 FaultBit;                            // 越界时置位的故障掩码位
+    Uint16 OptionalVOut;                        // 1 表示受 CalibVOutEnable 开关控制的离网 V_out 通道
+} ADCZeroCalibItem;
+
+// 实际值 = Gain × 引脚电压 + Offset；默认标定系数集中维护在 power_config.h。
+// 参与自校准的通道由上电自校准自动回写 Offset = -Gain * ZeroVoltage。
 static volatile ADCSample adc_sample =
 {
     /* Pair 0：输入侧（低压） */
-    .V_in    = {.Gain = 1.0f, .Offset = 0.0f},  // ADCINA0 -> SEQ1 ADCRESULT0，输入电压
-    .I_in    = {.Gain = 1.0f, .Offset = 0.0f},  // ADCINB0 -> SEQ1 ADCRESULT1，输入电流
+    .V_in    = {.Gain = POWER_CFG_ADC_VIN_GAIN,    .Offset = POWER_CFG_ADC_VIN_OFFSET},    // ADCINA0 -> SEQ1 ADCRESULT0，输入电压
+    .I_in    = {.Gain = POWER_CFG_ADC_IIN_GAIN,    .Offset = POWER_CFG_ADC_IIN_OFFSET},    // ADCINB0 -> SEQ1 ADCRESULT1，输入电流
     /* Pair 1：Boost 级（低压） */
-    .V_75    = {.Gain = 1.0f, .Offset = 0.0f},  // ADCINA1 -> SEQ1 ADCRESULT2，Boost 级 75 V 母线电压
-    .I_L     = {.Gain = 1.0f, .Offset = 0.0f},  // ADCINB1 -> SEQ1 ADCRESULT3，Boost 电感电流
+    .V_75    = {.Gain = POWER_CFG_ADC_V75_GAIN,    .Offset = POWER_CFG_ADC_V75_OFFSET},    // ADCINA1 -> SEQ1 ADCRESULT2，Boost 级 75 V 母线电压
+    .I_L     = {.Gain = POWER_CFG_ADC_IL_GAIN,     .Offset = POWER_CFG_ADC_IL_OFFSET},     // ADCINB1 -> SEQ1 ADCRESULT3，Boost 电感电流
     /* Pair 2：高压双电压 */
-    .V_400   = {.Gain = 1.0f, .Offset = 0.0f},  // ADCINA2 -> SEQ2 ADCRESULT8，400 V 母线电压
-    .V_out   = {.Gain = 1.0f, .Offset = 0.0f},  // ADCINB2 -> SEQ2 ADCRESULT9，逆变输出电压
+    .V_400   = {.Gain = POWER_CFG_ADC_V400_GAIN,   .Offset = POWER_CFG_ADC_V400_OFFSET},   // ADCINA2 -> SEQ2 ADCRESULT8，400 V 母线电压
+    .V_out   = {.Gain = POWER_CFG_ADC_VOUT_GAIN,   .Offset = POWER_CFG_ADC_VOUT_OFFSET},   // ADCINB2 -> SEQ2 ADCRESULT9，逆变输出电压
     /* Pair 3：逆变 LCL 双电流 */
-    .I_L_inv = {.Gain = 1.0f, .Offset = 0.0f},  // ADCINA3 -> SEQ2 ADCRESULT10，逆变桥侧电感电流
-    .I_L_out = {.Gain = 1.0f, .Offset = 0.0f}   // ADCINB3 -> SEQ2 ADCRESULT11，逆变输出/网侧电感电流
+    .I_L_inv = {.Gain = POWER_CFG_ADC_IL_INV_GAIN, .Offset = POWER_CFG_ADC_IL_INV_OFFSET}, // ADCINA3 -> SEQ2 ADCRESULT10，逆变桥侧电感电流
+    .I_L_out = {.Gain = POWER_CFG_ADC_IL_OUT_GAIN, .Offset = POWER_CFG_ADC_IL_OUT_OFFSET}  // ADCINB3 -> SEQ2 ADCRESULT11，逆变输出/网侧电感电流
 };
 
-// 默认零点电压安全窗为 [0.0 V, 3.0 V]；完成传感器实测后按单极性/1.5 V 双极性调理电路收紧。
+// 零偏自校准拍数与静态零点电压安全窗集中维护在 power_config.h。
 static ADCZeroCalib adc_zero_calib =
 {
     {
-        1000U,          // 50 kHz 下 1000 拍 = 20 ms（精确 1 个 50 Hz 周期，抵消工频干扰）
-        1U,             // 离网默认校准 V_out 零偏；并网接入电网时须设为 0U
-        0.0f, 3.0f,     // I_in 静态零点引脚电压窗口，V
-        0.0f, 3.0f,     // I_L 静态零点引脚电压窗口，V
-        0.0f, 3.0f,     // V_out 静态零点引脚电压窗口，V
-        0.0f, 3.0f,     // I_L_inv 静态零点引脚电压窗口，V
-        0.0f, 3.0f      // I_L_out 静态零点引脚电压窗口，V
+        POWER_CFG_ADC_CALIB_SAMPLES,
+        POWER_CFG_ADC_CALIB_VOUT_ENABLE,
+        POWER_CFG_ADC_IIN_ZERO_MIN,    POWER_CFG_ADC_IIN_ZERO_MAX,
+        POWER_CFG_ADC_IL_ZERO_MIN,     POWER_CFG_ADC_IL_ZERO_MAX,
+        POWER_CFG_ADC_VOUT_ZERO_MIN,   POWER_CFG_ADC_VOUT_ZERO_MAX,
+        POWER_CFG_ADC_IL_INV_ZERO_MIN, POWER_CFG_ADC_IL_INV_ZERO_MAX,
+        POWER_CFG_ADC_IL_OUT_ZERO_MIN, POWER_CFG_ADC_IL_OUT_ZERO_MAX
     },
     {0}
 };
 
-static Uint16 ADCZeroCalib_InRange(float voltage, float minVal, float maxVal);
+// 参与上电静态零偏自校准的 5 路通道配置表（V_in / V_75 / V_400 带直流压不自动清零）。
+static const ADCZeroCalibItem adc_zero_calib_items[] =
+{
+    {&adc_sample.I_in,    &adc_zero_calib.Config.IInZeroMin,   &adc_zero_calib.Config.IInZeroMax,   ADC_CALIB_FAULT_I_IN,    0U},
+    {&adc_sample.I_L,     &adc_zero_calib.Config.ILZeroMin,    &adc_zero_calib.Config.ILZeroMax,    ADC_CALIB_FAULT_I_L,     0U},
+    {&adc_sample.V_out,   &adc_zero_calib.Config.VOutZeroMin,  &adc_zero_calib.Config.VOutZeroMax,  ADC_CALIB_FAULT_V_OUT,   1U},
+    {&adc_sample.I_L_inv, &adc_zero_calib.Config.ILInvZeroMin, &adc_zero_calib.Config.ILInvZeroMax, ADC_CALIB_FAULT_I_L_INV, 0U},
+    {&adc_sample.I_L_out, &adc_zero_calib.Config.ILOutZeroMin, &adc_zero_calib.Config.ILOutZeroMax, ADC_CALIB_FAULT_I_L_OUT, 0U}
+};
+
+#define ADC_ZERO_CALIB_ITEM_COUNT  (sizeof(adc_zero_calib_items) / sizeof(adc_zero_calib_items[0]))
+
+static void ADCZeroCalib_ResetState(void);
+static inline float ADCSample_UpdateChannel(volatile ADCSampleChannel *ch, Uint16 regVal);
 
 // 50 kHz（SEQ1/SEQ2）与 5 ms（Timer1 状态机）调用的函数均放入片内 RAM 运行。
 #pragma CODE_SECTION(GetADCSampleHandle, ".TI.ramfunc")
@@ -78,7 +103,7 @@ static Uint16 ADCZeroCalib_InRange(float voltage, float minVal, float maxVal);
 #pragma CODE_SECTION(ADCSample_ZeroCalib_CheckDone, ".TI.ramfunc")
 #pragma CODE_SECTION(ADCSample_ProcessSeq1, ".TI.ramfunc")
 #pragma CODE_SECTION(ADCSample_ProcessSeq2, ".TI.ramfunc")
-#pragma CODE_SECTION(ADCZeroCalib_InRange, ".TI.ramfunc")
+#pragma CODE_SECTION(ADCZeroCalib_ResetState, ".TI.ramfunc")
 
 /**
  * @brief 获取八路共用的采样句柄，由 SEQ1 和 SEQ2 中断分别更新。
@@ -104,22 +129,7 @@ ADCZeroCalib *GetADCZeroCalibHandle(void)
  */
 void ADCSample_ZeroCalib_Init(void)
 {
-    adc_zero_calib.State.Started = 0U;
-    adc_zero_calib.State.Calibrated = 0U;
-    adc_zero_calib.State.FaultMask = 0U;
-    adc_zero_calib.State.CalibRequest = 0U;
-    adc_zero_calib.State.Seq1Active = 0U;
-    adc_zero_calib.State.Seq1Done = 0U;
-    adc_zero_calib.State.Seq2Active = 0U;
-    adc_zero_calib.State.Seq2Done = 0U;
-    adc_zero_calib.State.Seq1Count = 0U;
-    adc_zero_calib.State.Seq2Count = 0U;
-    adc_zero_calib.State.InvSamples = 1.0f / (float)adc_zero_calib.Config.Samples;
-    adc_zero_calib.State.SumIIn = 0.0f;
-    adc_zero_calib.State.SumIL = 0.0f;
-    adc_zero_calib.State.SumVOut = 0.0f;
-    adc_zero_calib.State.SumILInv = 0.0f;
-    adc_zero_calib.State.SumILOut = 0.0f;
+    ADCZeroCalib_ResetState();
 }
 
 /**
@@ -128,34 +138,19 @@ void ADCSample_ZeroCalib_Init(void)
  */
 void ADCSample_ZeroCalib_Start(void)
 {
-    // 先停用两路采集标志，安全清零累加器后再同时使能。
-    adc_zero_calib.State.Seq1Active = 0U;
-    adc_zero_calib.State.Seq2Active = 0U;
-    adc_zero_calib.State.Seq1Done = 0U;
-    adc_zero_calib.State.Seq2Done = 0U;
-    adc_zero_calib.State.Seq1Count = 0U;
-    adc_zero_calib.State.Seq2Count = 0U;
-    adc_zero_calib.State.SumIIn = 0.0f;
-    adc_zero_calib.State.SumIL = 0.0f;
-    adc_zero_calib.State.SumVOut = 0.0f;
-    adc_zero_calib.State.SumILInv = 0.0f;
-    adc_zero_calib.State.SumILOut = 0.0f;
-    adc_zero_calib.State.FaultMask = 0U;
-    adc_zero_calib.State.Calibrated = 0U;
-    adc_zero_calib.State.CalibRequest = 0U;
-    adc_zero_calib.State.InvSamples = 1.0f / (float)adc_zero_calib.Config.Samples;
+    ADCZeroCalib_ResetState();
     adc_zero_calib.State.Started = 1U;
-
     adc_zero_calib.State.Seq1Active = 1U;
     adc_zero_calib.State.Seq2Active = 1U;
 }
 
 /**
- * @brief 轮询两路排序器零偏采集是否全部完成；完成后核对各路零点窗口并回写 Offset = -Gain * ZeroVoltage。
+ * @brief 轮询两路排序器零偏采集是否全部完成；完成后按表核对各路零点窗口并回写 Offset = -Gain * ZeroVoltage。
  * @return ADC_CALIB_BUSY 采集未满；ADC_CALIB_PASS 校验通过并已生效；ADC_CALIB_FAIL 存在越界通道。
  */
 ADCZeroCalibResult ADCSample_ZeroCalib_CheckDone(void)
 {
+    Uint16 i;
     Uint16 faultMask = 0U;
 
     if ((adc_zero_calib.State.Seq1Done == 0U) || (adc_zero_calib.State.Seq2Done == 0U))
@@ -163,37 +158,21 @@ ADCZeroCalibResult ADCSample_ZeroCalib_CheckDone(void)
         return ADC_CALIB_BUSY;
     }
 
-    // 1. 校验各参与校准通道的静态零点引脚电压是否位于合理硬件窗口内。
-    if (ADCZeroCalib_InRange(adc_sample.I_in.ZeroVoltage,
-                             adc_zero_calib.Config.IInZeroMin,
-                             adc_zero_calib.Config.IInZeroMax) == 0U)
+    // 1. 按通道描述表校验各参与校准通道的静态零点引脚电压是否落在安全窗口内。
+    for (i = 0U; i < ADC_ZERO_CALIB_ITEM_COUNT; i++)
     {
-        faultMask |= ADC_CALIB_FAULT_I_IN;
-    }
-    if (ADCZeroCalib_InRange(adc_sample.I_L.ZeroVoltage,
-                             adc_zero_calib.Config.ILZeroMin,
-                             adc_zero_calib.Config.ILZeroMax) == 0U)
-    {
-        faultMask |= ADC_CALIB_FAULT_I_L;
-    }
-    if ((adc_zero_calib.Config.CalibVOutEnable != 0U) &&
-        (ADCZeroCalib_InRange(adc_sample.V_out.ZeroVoltage,
-                              adc_zero_calib.Config.VOutZeroMin,
-                              adc_zero_calib.Config.VOutZeroMax) == 0U))
-    {
-        faultMask |= ADC_CALIB_FAULT_V_OUT;
-    }
-    if (ADCZeroCalib_InRange(adc_sample.I_L_inv.ZeroVoltage,
-                             adc_zero_calib.Config.ILInvZeroMin,
-                             adc_zero_calib.Config.ILInvZeroMax) == 0U)
-    {
-        faultMask |= ADC_CALIB_FAULT_I_L_INV;
-    }
-    if (ADCZeroCalib_InRange(adc_sample.I_L_out.ZeroVoltage,
-                             adc_zero_calib.Config.ILOutZeroMin,
-                             adc_zero_calib.Config.ILOutZeroMax) == 0U)
-    {
-        faultMask |= ADC_CALIB_FAULT_I_L_OUT;
+        const ADCZeroCalibItem *item = &adc_zero_calib_items[i];
+        float zeroVolt;
+
+        if ((item->OptionalVOut != 0U) && (adc_zero_calib.Config.CalibVOutEnable == 0U))
+        {
+            continue;
+        }
+        zeroVolt = item->Channel->ZeroVoltage;
+        if ((zeroVolt < *item->ZeroMin) || (zeroVolt > *item->ZeroMax))
+        {
+            faultMask |= item->FaultBit;
+        }
     }
 
     adc_zero_calib.State.Started = 0U;
@@ -206,13 +185,15 @@ ADCZeroCalibResult ADCSample_ZeroCalib_CheckDone(void)
     }
 
     // 2. 全部通道通过窗口校验，回写 Offset = -Gain * ZeroVoltage，不增加 50 kHz 运行期计算量。
-    adc_sample.I_in.Offset    = -adc_sample.I_in.Gain    * adc_sample.I_in.ZeroVoltage;
-    adc_sample.I_L.Offset     = -adc_sample.I_L.Gain     * adc_sample.I_L.ZeroVoltage;
-    adc_sample.I_L_inv.Offset = -adc_sample.I_L_inv.Gain * adc_sample.I_L_inv.ZeroVoltage;
-    adc_sample.I_L_out.Offset = -adc_sample.I_L_out.Gain * adc_sample.I_L_out.ZeroVoltage;
-    if (adc_zero_calib.Config.CalibVOutEnable != 0U)
+    for (i = 0U; i < ADC_ZERO_CALIB_ITEM_COUNT; i++)
     {
-        adc_sample.V_out.Offset = -adc_sample.V_out.Gain * adc_sample.V_out.ZeroVoltage;
+        const ADCZeroCalibItem *item = &adc_zero_calib_items[i];
+
+        if ((item->OptionalVOut != 0U) && (adc_zero_calib.Config.CalibVOutEnable == 0U))
+        {
+            continue;
+        }
+        item->Channel->Offset = -item->Channel->Gain * item->Channel->ZeroVoltage;
     }
 
     adc_zero_calib.State.Calibrated = 1U;
@@ -226,46 +207,17 @@ ADCZeroCalibResult ADCSample_ZeroCalib_CheckDone(void)
  */
 void ADCSample_ProcessSeq1(volatile ADCSample *p)
 {
-    Uint16 rawVIn;
-    Uint16 rawIIn;
-    Uint16 rawV75;
-    Uint16 rawIL;
-    float vInVolt;
     float iInVolt;
-    float v75Volt;
     float iLVolt;
 
-    // 1. 读取 SEQ1 原始码（结果寄存器左对齐，右移 4 位取出有效的 12 位）。
-    //    Pair 0: A0 = V_in (ADCRESULT0), B0 = I_in (ADCRESULT1)，同步计算输入功率。
-    //    Pair 1: A1 = V_75 (ADCRESULT2), B1 = I_L  (ADCRESULT3)，同步采 75 V 与电感电流内环。
-    rawVIn = AdcRegs.ADCRESULT0 >> 4;
-    rawIIn = AdcRegs.ADCRESULT1 >> 4;
-    rawV75 = AdcRegs.ADCRESULT2 >> 4;
-    rawIL  = AdcRegs.ADCRESULT3 >> 4;
+    // Pair 0: A0 = V_in (ADCRESULT0), B0 = I_in (ADCRESULT1)
+    // Pair 1: A1 = V_75 (ADCRESULT2), B1 = I_L  (ADCRESULT3)
+    ADCSample_UpdateChannel(&p->V_in, AdcRegs.ADCRESULT0);
+    iInVolt = ADCSample_UpdateChannel(&p->I_in, AdcRegs.ADCRESULT1);
+    ADCSample_UpdateChannel(&p->V_75, AdcRegs.ADCRESULT2);
+    iLVolt  = ADCSample_UpdateChannel(&p->I_L,  AdcRegs.ADCRESULT3);
 
-    p->V_in.Raw = rawVIn;
-    p->I_in.Raw = rawIIn;
-    p->V_75.Raw = rawV75;
-    p->I_L.Raw  = rawIL;
-
-    // 2. 将 0～4095 的原始码换算为 0～3.0 V 的引脚电压。
-    vInVolt = (float)rawVIn * ADC_VOLTS_PER_COUNT;
-    iInVolt = (float)rawIIn * ADC_VOLTS_PER_COUNT;
-    v75Volt = (float)rawV75 * ADC_VOLTS_PER_COUNT;
-    iLVolt  = (float)rawIL  * ADC_VOLTS_PER_COUNT;
-
-    p->V_in.Voltage = vInVolt;
-    p->I_in.Voltage = iInVolt;
-    p->V_75.Voltage = v75Volt;
-    p->I_L.Voltage  = iLVolt;
-
-    // 3. 按各通道增益和零点偏移换算瞬时实际值，供各控制模块按需做滤波或平均处理。
-    p->V_in.ActualValue = p->V_in.Gain * vInVolt + p->V_in.Offset;
-    p->I_in.ActualValue = p->I_in.Gain * iInVolt + p->I_in.Offset;
-    p->V_75.ActualValue = p->V_75.Gain * v75Volt + p->V_75.Offset;
-    p->I_L.ActualValue  = p->I_L.Gain  * iLVolt  + p->I_L.Offset;
-
-    // 4. 仅在零偏自校准激活期间累加 I_in 与 I_L 引脚电压，稳态运行单次判断跳过。
+    // 仅在零偏自校准激活期间累加 I_in 与 I_L 引脚电压，稳态运行单次判断跳过。
     if (adc_zero_calib.State.Seq1Active != 0U)
     {
         adc_zero_calib.State.SumIIn += iInVolt;
@@ -287,46 +239,18 @@ void ADCSample_ProcessSeq1(volatile ADCSample *p)
  */
 void ADCSample_ProcessSeq2(volatile ADCSample *p)
 {
-    Uint16 rawV400;
-    Uint16 rawVOut;
-    Uint16 rawILInv;
-    Uint16 rawILOut;
-    float v400Volt;
     float vOutVolt;
     float iLInvVolt;
     float iLOutVolt;
 
-    // 1. 读取 SEQ2 原始码（独立排序器模式下 SEQ2 结果位于 ADCRESULT8～ADCRESULT11，右移 4 位取 12 位）。
-    //    Pair 2: A2 = V_400   (ADCRESULT8),  B2 = V_out   (ADCRESULT9)，零时间差获取母线前馈与输出电压。
-    //    Pair 3: A3 = I_L_inv (ADCRESULT10), B3 = I_L_out (ADCRESULT11)，同步锁存以便直接做差求电容电流 i_C。
-    rawV400  = AdcRegs.ADCRESULT8  >> 4;
-    rawVOut  = AdcRegs.ADCRESULT9  >> 4;
-    rawILInv = AdcRegs.ADCRESULT10 >> 4;
-    rawILOut = AdcRegs.ADCRESULT11 >> 4;
+    // Pair 2: A2 = V_400   (ADCRESULT8),  B2 = V_out   (ADCRESULT9)
+    // Pair 3: A3 = I_L_inv (ADCRESULT10), B3 = I_L_out (ADCRESULT11)
+    ADCSample_UpdateChannel(&p->V_400, AdcRegs.ADCRESULT8);
+    vOutVolt  = ADCSample_UpdateChannel(&p->V_out,   AdcRegs.ADCRESULT9);
+    iLInvVolt = ADCSample_UpdateChannel(&p->I_L_inv, AdcRegs.ADCRESULT10);
+    iLOutVolt = ADCSample_UpdateChannel(&p->I_L_out, AdcRegs.ADCRESULT11);
 
-    p->V_400.Raw   = rawV400;
-    p->V_out.Raw   = rawVOut;
-    p->I_L_inv.Raw = rawILInv;
-    p->I_L_out.Raw = rawILOut;
-
-    // 2. 将 0～4095 的原始码换算为 0～3.0 V 的引脚电压。
-    v400Volt  = (float)rawV400  * ADC_VOLTS_PER_COUNT;
-    vOutVolt  = (float)rawVOut  * ADC_VOLTS_PER_COUNT;
-    iLInvVolt = (float)rawILInv * ADC_VOLTS_PER_COUNT;
-    iLOutVolt = (float)rawILOut * ADC_VOLTS_PER_COUNT;
-
-    p->V_400.Voltage   = v400Volt;
-    p->V_out.Voltage   = vOutVolt;
-    p->I_L_inv.Voltage = iLInvVolt;
-    p->I_L_out.Voltage = iLOutVolt;
-
-    // 3. 按各通道增益和零点偏移换算瞬时实际值，供各控制模块按需做滤波或平均处理。
-    p->V_400.ActualValue   = p->V_400.Gain   * v400Volt  + p->V_400.Offset;
-    p->V_out.ActualValue   = p->V_out.Gain   * vOutVolt  + p->V_out.Offset;
-    p->I_L_inv.ActualValue = p->I_L_inv.Gain * iLInvVolt + p->I_L_inv.Offset;
-    p->I_L_out.ActualValue = p->I_L_out.Gain * iLOutVolt + p->I_L_out.Offset;
-
-    // 4. 仅在零偏自校准激活期间累加 V_out、I_L_inv 与 I_L_out 引脚电压，稳态运行单次判断跳过。
+    // 仅在零偏自校准激活期间累加 V_out、I_L_inv 与 I_L_out 引脚电压，稳态运行单次判断跳过。
     if (adc_zero_calib.State.Seq2Active != 0U)
     {
         adc_zero_calib.State.SumVOut  += vOutVolt;
@@ -344,13 +268,30 @@ void ADCSample_ProcessSeq2(volatile ADCSample *p)
 }
 
 /**
- * @brief 判断静态零点电压是否落在允许窗口 [minVal, maxVal] 内。
- * @param[in] voltage 实测静态零点引脚电压，V。
- * @param[in] minVal 窗口下限，V。
- * @param[in] maxVal 窗口上限，V。
- * @return 1 表示在窗口内，0 表示越界。
+ * @brief 先停用两路采集激活标志再清零零偏自校准运行态，并重算平均拍数倒数。
+ * @return 无。
  */
-static Uint16 ADCZeroCalib_InRange(float voltage, float minVal, float maxVal)
+static void ADCZeroCalib_ResetState(void)
 {
-    return ((voltage >= minVal) && (voltage <= maxVal)) ? 1U : 0U;
+    adc_zero_calib.State.Seq1Active = 0U;
+    adc_zero_calib.State.Seq2Active = 0U;
+    memset(&adc_zero_calib.State, 0, sizeof(adc_zero_calib.State));
+    adc_zero_calib.State.InvSamples = 1.0f / (float)adc_zero_calib.Config.Samples;
+}
+
+/**
+ * @brief 将单路左对齐结果寄存器值换算为 12 位原始码、引脚电压（V）和物理实际值。
+ * @param[in,out] ch 目标采样通道，读取 Gain/Offset 并更新 Raw、Voltage 与 ActualValue。
+ * @param[in] regVal ADC 结果寄存器原始值（高 12 位有效）。
+ * @return 换算后的引脚电压（V），供零偏自校准累加使用。
+ */
+static inline float ADCSample_UpdateChannel(volatile ADCSampleChannel *ch, Uint16 regVal)
+{
+    Uint16 raw = regVal >> 4;
+    float voltage = (float)raw * ADC_VOLTS_PER_COUNT;
+
+    ch->Raw = raw;
+    ch->Voltage = voltage;
+    ch->ActualValue = ch->Gain * voltage + ch->Offset;
+    return voltage;
 }

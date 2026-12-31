@@ -29,7 +29,6 @@ typedef struct
     float ModulationIndex;                                      // 开环调制度
     float EPWM3DeadTimeUs;                                      // ePWM3 双沿死区，单位 us
     float EPWM4DeadTimeUs;                                      // ePWM4 双沿死区，单位 us
-    float StartupDelayMs;                                       // 自动启动等待时间，单位 ms
     float ModulationMax;                                        // 普通单极性的正负调制限幅
     float DutyMin;                                              // 倍频模式的占空比下限
     float DutyMax;                                              // 倍频模式的占空比上限
@@ -42,7 +41,6 @@ typedef struct
     Uint16 TBPRD;                                               // 两路共用的增减计数周期值
     Uint16 EPWM3DeadTime;                                       // 已换算的 TBCLK 计数
     Uint16 EPWM4DeadTime;                                       // ePWM4 双沿死区的 TBCLK 计数
-    Uint16 StartupDelayTicks;                                   // 已换算的启动等待中断次数
     float FrequencyHz;                                          // TBPRD 取整后的实际载波频率
     float SineFrequencyHz;                                      // 实际载波频率 / 查表点数
     InverterModulationMode ModulationMode;                      // 当前已生效模式
@@ -55,9 +53,7 @@ typedef struct
 typedef struct
 {
     volatile Uint16 Index;                                      // 下一次更新读取的正弦表位置
-    volatile Uint16 StartupTicks;                               // 等待阶段累计的 50 kHz 步进次数
     volatile Uint16 Running;                                    // 1：允许查表更新；0：停止更新
-    volatile Uint16 AutoStart;                                  // 1：等待自动启动；停机后清零，不自行恢复
     volatile Uint16 Initialized;                                // 1：已完成初始化；0：未初始化
     volatile float AmplitudeScale;                              // Timer1 给定的正弦幅值比例，0～1
 } InverterRunState;
@@ -92,20 +88,12 @@ void Inverter_Init(InverterController *p);
 Uint16 Inverter_Start(InverterController *p);
 
 /**
- * @brief                    封锁 ePWM3/4 输出并取消自动启动。
+ * @brief                    封锁 ePWM3/4 输出并停止查表更新，复位正弦幅值。
  * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
  * @return                   无。
  * @note                     保留时基，停止查表更新并预置零幅值。
  */
 void Inverter_Disable(InverterController *p);
-
-/**
- * @brief                    等待启动计数满足条件后，从正弦表起点启动逆变器。
- * @param[in,out] p          逆变器句柄，包含配置、生效参数和运行状态。
- * @return                   无。
- * @note                     保留原开环启动逻辑，当前主循环不调用。
- */
-void Inverter_BackgroundTask(InverterController *p);
 
 /**
  * @brief                    逆变器 50 kHz 周期步进：检测逆变桥 OST，运行时逐点查表更新两桥臂 PWM。

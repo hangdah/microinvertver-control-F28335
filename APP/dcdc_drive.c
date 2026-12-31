@@ -6,12 +6,18 @@
 
 #include "dcdc_drive.h"
 #include "epwm.h"
+#include "power_config.h"
 
 // 默认值在程序装载时建立；重新初始化会使用当前 Config，不会恢复这些初值。
 static EPWMDriveController epwm1_drive_controller =
 {
     EPWM_DRIVE_1,
-    {150000000.0f, 150000.0f, 0.24f, 0.2f},                      // CPU Hz、PWM Hz、占空比、死区 us
+    {
+        POWER_CFG_CPU_FREQ_HZ,
+        POWER_CFG_BOOST_PWM_FREQ_HZ,
+        POWER_CFG_BOOST_OPENLOOP_DUTY,
+        POWER_CFG_BOOST_DEADTIME_US
+    },
     {0},
     {0.0f, 0U, 0U, 0U}
 };
@@ -19,7 +25,12 @@ static EPWMDriveController epwm1_drive_controller =
 static EPWMDriveController epwm2_drive_controller =
 {
     EPWM_DRIVE_2,
-    {150000000.0f, 300000.0f, 0.5f, 0.1f},                      // CPU Hz、PWM Hz、占空比、死区 us
+    {
+        POWER_CFG_CPU_FREQ_HZ,
+        POWER_CFG_LLC_PWM_FREQ_HZ,
+        POWER_CFG_LLC_DUTY,
+        POWER_CFG_LLC_DEADTIME_US
+    },
     {0},
     {0.0f, 0U, 0U, 0U}
 };
@@ -167,28 +178,6 @@ void EPWMDrive_Disable(EPWMDriveController *p)
     regs->TZFRC.bit.OST = 1;
     EDIS;
     p->State.Running = 0U;
-}
-
-/**
- * @brief                    同步 Trip 停机状态，仅 Boost 应用在线占空比给定。
- * @param[in,out] p          功率级句柄，包含配置、生效参数和运行状态。
- * @return                   无。
- * @note                     在主循环中调用，不会自动解除输出封锁。
- */
-void EPWMDrive_BackgroundTask(EPWMDriveController *p)
-{
-    volatile struct EPWM_REGS *regs = EPWMDrive_GetRegs(p);
-
-    // 发现运行中 Trip 后清除软件使能标志，保留停机状态。
-    if ((p->State.Running != 0U) && (regs->TZFLG.bit.OST != 0U))
-    {
-        EPWMDrive_Disable(p);
-        return;
-    }
-    if (p->Module == EPWM_DRIVE_1)
-    {
-        EPWMDrive_ApplyDuty(p, p->State.Duty);                  // 只读取调试给定，避免轮询回写覆盖调试器刚提交的新值。
-    }
 }
 
 /**
