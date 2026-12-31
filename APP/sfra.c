@@ -1,6 +1,6 @@
 /**
  * @file    sfra.c
- * @brief   轻量单频正交解调扫频（SFRA）核心实现：片内旋转正弦注入、I/Q 相关累加与极简串口交互。
+ * @brief   轻量单频正交解调扫频（SFRA）核心实现：零三角函数增量旋转注入、I/Q 累加与极简 SCI 交互。
  * @author  dah
  */
 
@@ -8,11 +8,12 @@
 
 #if SFRA_ENABLE
 
-#include <math.h>
 #include <stdint.h>
 
-#define SFRA_RX_BUF_SIZE            64U                         // 单行 ASCII 指令接收缓冲区长度
-#define SFRA_PI_MAX_DTHETA          3.1415926f                  // 奈奎斯特上限（pi rad/sample）
+#define SFRA_RX_BUF_SIZE            96U                         // 单行 ASCII 指令接收缓冲区长度
+#define SFRA_ERR_FORMAT             1U                          // 错误码 1：命令或参数格式无效
+#define SFRA_ERR_STEP               2U                          // 错误码 2：旋转步进系数 k1/k2 超出有效范围
+#define SFRA_ERR_MEASN              3U                          // 错误码 3：积分拍数 measN 为 0
 
 // 静态句柄；接入具体环路前须按被测物理量调整 MaxAmp（默认 0.05 对应占空比/调制度小信号）。
 static SFRAController sfra_controller =
@@ -29,6 +30,8 @@ static Uint16 sfra_rx_len = 0U;                                 // 当前已接�
 
 static void SFRA_ProcessLine(SFRAController *p, const char *line);
 static void SFRA_SendResult(const SFRAController *p);
+static void SFRA_SendError(Uint16 freqId, Uint16 code);
+static void SFRA_SendUint16(Uint16 value);
 static void SFRA_SendFloatSci(float value);
 static Uint16 SFRA_ParseFloat(const char **cursor, float *out);
 static Uint16 SFRA_ParseUint32(const char **cursor, Uint32 *out);
@@ -57,8 +60,9 @@ void SFRA_Init(SFRAController *p)
 {
     p->State.Running = 0U;
     p->State.Done = 0U;
+    p->State.FreqId = 0U;
     p->State.Amp = 0.0f;
-    p->State.CosStep = 1.0f;
+    p->State.OneMinusCos = 0.0f;
     p->State.SinStep = 0.0f;
     p->State.SinVal = 0.0f;
     p->State.CosVal = 1.0f;
@@ -105,7 +109,7 @@ float SFRA_Inject(const SFRAController *p, float value)
 }
 
 /**
- * @brief 使用与本拍 SFRA_Inject 相同的相位对 (x, y) 做正交累加，并推进相位与拍数计数。
+ * @brief 使用与本拍 SFRA_Inject 相同的相位对 (x, y) 做正交累加，并推进增量旋转相位与拍数计数。
  * @param[in,out] p SFRA 句柄，更新正交累加器、正余弦旋转状态与完成标志。
  * @param[in] x 本拍激励或误差信号。
  * @param[in] y 本拍响应或反馈信号。
@@ -154,17 +158,18 @@ void SFRA_Collect(SFRAController *p, float x, float y)
         }
     }
 
-    // 旋转矩阵推进相位至下一拍，并用一步牛顿近似维持单位幅值防长积分漂移。
-    sNext = s * p->State.CosStep + c * p->State.SinStep;
-    cNext = c * p->State.CosStep - s * p->State.SinStep;
+    // 增量旋转推进相位（k1 = 1 - cos(dTheta), k2 = sin(dTheta)），避免低频时 cos(dTheta) 舍入为 1.0f。
+    sNext = s - p->State.OneMinusCos * s + p->State.SinStep * c;
+    cNext = c - p->State.OneMinusCos * c - p->State.SinStep * s;
+    // 一步牛顿近似维持单位幅值，消除单精度浮点长积分漂移。
     norm = 1.5f - 0.5f * (sNext * sNext + cNext * cNext);
     p->State.SinVal = sNext * norm;
     p->State.CosVal = cNext * norm;
 }
 
 /**
- * @brief 主循环非阻塞后台服务：解析 MATLAB 串口指令并回传已完成的单频点正交均值。
- * @param[in,out] p SFRA 句柄，接收单点配置或停止命令，并在 Done 置位时发送结果帧。
+ * @brief 主循环非阻塞后台服务：全速排空 SCI-A 接收 FIFO 解析指令，并在单频点完成时回传结果。
+ * @param[in,out] p SFRA 句柄，接收握手/停机/单点测量命令，并在 Done 置位时发送结果帧。
  * @return 无。
  */
 void SFRA_BackgroundTask(SFRAController *p)
@@ -189,8 +194,9 @@ void SFRA_BackgroundTask(SFRAController *p)
         }
         else
         {
-            // 单行超长时丢弃本行，等待下一换行符重新对齐。
+            // 单行超长时丢弃本行并上报格式错，等待下一换行符重新对齐。
             sfra_rx_len = 0U;
+            SFRA_SendError(0U, SFRA_ERR_FORMAT);
         }
     }
 
@@ -203,54 +209,101 @@ void SFRA_BackgroundTask(SFRAController *p)
 }
 
 /**
- * @brief 解析单行上位机指令："S"/"STOP" 急停，或 "<dTheta>,<amp>,<settleN>,<measN>" 启动单频点测量。
- * @param[in,out] p SFRA 句柄，预计算步进三角系数并无锁启动单频点测量。
+ * @brief 解析单行上位机指令："P" 握手、"S"/"STOP" 急停、"M,<id>,<k1>,<k2>,<amp>,<settleN>,<measN>" 启动测量。
+ * @param[in,out] p SFRA 句柄，校验参数后无锁装载并启动单频点测量。
  * @param[in] line 以空字符结尾的 ASCII 指令行。
  * @return 无。
  */
 static void SFRA_ProcessLine(SFRAController *p, const char *line)
 {
     const char *cursor = line;
-    float dTheta;
+    Uint32 idVal = 0UL;
+    Uint16 freqId = 0U;
+    float k1;
+    float k2;
     float amp;
     Uint32 settleN;
     Uint32 measN;
 
-    // 首字符为 'S' 或 's' 时视为立即停止指令。
+    // 1. 链路握手指令：确认串口波特率与后台轮询存活。
+    if ((line[0] == 'P') || (line[0] == 'p'))
+    {
+        SCIA_SendString("OK,SFRA\r\n");
+        return;
+    }
+
+    // 2. 立即停止指令：撤销扰动注入并回复确认。
     if ((line[0] == 'S') || (line[0] == 's'))
     {
         SFRA_Stop(p);
+        SCIA_SendString("OK,STOP\r\n");
         return;
     }
 
-    // 依次解析四个逗号分隔参数：dTheta, amp, settleN, measN。
-    if ((SFRA_ParseFloat(&cursor, &dTheta) == 0U) || (*cursor != ','))
+    // 3. 单频点测量指令：M,<id>,<k1>,<k2>,<amp>,<settleN>,<measN>
+    if (((line[0] != 'M') && (line[0] != 'm')) || (line[1] != ','))
     {
+        SFRA_SendError(0U, SFRA_ERR_FORMAT);
+        return;
+    }
+    cursor = line + 2;
+
+    if ((SFRA_ParseUint32(&cursor, &idVal) == 0U) || (*cursor != ','))
+    {
+        SFRA_SendError(0U, SFRA_ERR_FORMAT);
+        return;
+    }
+    freqId = (Uint16)idVal;
+    cursor++;
+
+    if ((SFRA_ParseFloat(&cursor, &k1) == 0U) || (*cursor != ','))
+    {
+        SFRA_SendError(freqId, SFRA_ERR_FORMAT);
         return;
     }
     cursor++;
+
+    if ((SFRA_ParseFloat(&cursor, &k2) == 0U) || (*cursor != ','))
+    {
+        SFRA_SendError(freqId, SFRA_ERR_FORMAT);
+        return;
+    }
+    cursor++;
+
     if ((SFRA_ParseFloat(&cursor, &amp) == 0U) || (*cursor != ','))
     {
+        SFRA_SendError(freqId, SFRA_ERR_FORMAT);
         return;
     }
     cursor++;
+
     if ((SFRA_ParseUint32(&cursor, &settleN) == 0U) || (*cursor != ','))
     {
+        SFRA_SendError(freqId, SFRA_ERR_FORMAT);
         return;
     }
     cursor++;
+
     if (SFRA_ParseUint32(&cursor, &measN) == 0U)
     {
+        SFRA_SendError(freqId, SFRA_ERR_FORMAT);
         return;
     }
 
-    // 校验相步进在奈奎斯特范围内且积分拍数有效。
-    if ((dTheta <= 0.0f) || (dTheta >= SFRA_PI_MAX_DTHETA) || (measN == 0UL))
+    // 校验步进系数对应 0 < dTheta < pi：k1 = 2*sin^2(dTheta/2) in (0, 2)，k2 = sin(dTheta) in (0, 1]。
+    if ((k1 <= 0.0f) || (k1 >= 2.0f) || (k2 <= 0.0f) || (k2 > 1.0f))
     {
+        SFRA_SendError(freqId, SFRA_ERR_STEP);
         return;
     }
 
-    // 注入幅值安全钳位在 [0, Config.MaxAmp]，防止上位机误输大值冲击功率级。
+    if (measN == 0UL)
+    {
+        SFRA_SendError(freqId, SFRA_ERR_MEASN);
+        return;
+    }
+
+    // 注入幅值硬限幅至 [0, Config.MaxAmp]，防止上位机误输入冲击功率级。
     if (amp < 0.0f)
     {
         amp = 0.0f;
@@ -263,9 +316,10 @@ static void SFRA_ProcessLine(SFRAController *p, const char *line)
     // 先停机再更新全部参数，最后置 Running=1，保证与高频 ISR 间无锁一致。
     p->State.Running = 0U;
     p->State.Done = 0U;
+    p->State.FreqId = freqId;
     p->State.Amp = amp;
-    p->State.CosStep = (float)cos(dTheta);
-    p->State.SinStep = (float)sin(dTheta);
+    p->State.OneMinusCos = k1;
+    p->State.SinStep = k2;
     p->State.SinVal = 0.0f;
     p->State.CosVal = 1.0f;
     p->State.SettleSamples = settleN;
@@ -280,8 +334,8 @@ static void SFRA_ProcessLine(SFRAController *p, const char *line)
 }
 
 /**
- * @brief 将本频点四个正交累加值除以 MeasureSamples 归一化，并按 "R,XI,XQ,YI,YQ\r\n" 发送。
- * @param[in] p SFRA 句柄，读取 SumXI/SumXQ/SumYI/SumYQ 与 MeasureSamples。
+ * @brief 将本频点四个正交累加值除以 MeasureSamples 归一化，并按 "R,<id>,<XI>,<XQ>,<YI>,<YQ>\r\n" 发送。
+ * @param[in] p SFRA 句柄，读取 FreqId、SumXI/SumXQ/SumYI/SumYQ 与 MeasureSamples。
  * @return 无。
  */
 static void SFRA_SendResult(const SFRAController *p)
@@ -289,6 +343,8 @@ static void SFRA_SendResult(const SFRAController *p)
     float invN = 1.0f / (float)p->State.MeasureSamples;
 
     SCIA_SendByte((Uint16)'R');
+    SCIA_SendByte((Uint16)',');
+    SFRA_SendUint16(p->State.FreqId);
     SCIA_SendByte((Uint16)',');
     SFRA_SendFloatSci(p->State.SumXI * invN);
     SCIA_SendByte((Uint16)',');
@@ -298,6 +354,46 @@ static void SFRA_SendResult(const SFRAController *p)
     SCIA_SendByte((Uint16)',');
     SFRA_SendFloatSci(p->State.SumYQ * invN);
     SCIA_SendString("\r\n");
+}
+
+/**
+ * @brief 发送参数或指令错误响应帧 "E,<id>,<code>\r\n"，避免上位机超时盲等。
+ * @param[in] freqId 关联的频点序号（未解析出时为 0）。
+ * @param[in] code 错误码（1=格式错，2=步进非法，3=measN 为 0）。
+ * @return 无。
+ */
+static void SFRA_SendError(Uint16 freqId, Uint16 code)
+{
+    SCIA_SendByte((Uint16)'E');
+    SCIA_SendByte((Uint16)',');
+    SFRA_SendUint16(freqId);
+    SCIA_SendByte((Uint16)',');
+    SFRA_SendUint16(code);
+    SCIA_SendString("\r\n");
+}
+
+/**
+ * @brief 以无符号十进制文本发送 16 位整数，不依赖 stdio。
+ * @param[in] value 待发送的 16 位无符号整数（0~65535）。
+ * @return 无。
+ */
+static void SFRA_SendUint16(Uint16 value)
+{
+    char digits[5];
+    Uint16 count = 0U;
+
+    do
+    {
+        digits[count++] = (char)('0' + (value % 10U));
+        value /= 10U;
+    }
+    while (value != 0U);
+
+    while (count > 0U)
+    {
+        count--;
+        SCIA_SendByte((Uint16)digits[count]);
+    }
 }
 
 /**
@@ -312,7 +408,6 @@ static void SFRA_SendFloatSci(float value)
     Uint32 divisor;
     Uint16 absExp;
     Uint16 i;
-
     Uint16 isNeg = 0U;
 
     if (value < 0.0f)
@@ -434,7 +529,7 @@ static Uint16 SFRA_ParseFloat(const char **cursor, float *out)
         return 0U;
     }
 
-    // 支持 MATLAB 科学计数法输出（如 1.2566e-04）。
+    // 支持 MATLAB 科学计数法输出（如 7.89568e-09）。
     if ((*s == 'e') || (*s == 'E'))
     {
         s++;
