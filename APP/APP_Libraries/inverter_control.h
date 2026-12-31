@@ -118,7 +118,7 @@ void InverterControl_Disable(InverterControlController *p);
  * @param[in] adc 采样句柄，读取本拍 ADCSample_ProcessSeq2 已换算的 V_400、V_out、I_L_inv 和 I_L_out 实际值。
  * @return 无。
  */
-void InverterControl_Calculate(InverterControlController *p, volatile ADCSample *adc);
+void InverterControl_Compute(InverterControlController *p, volatile ADCSample *adc);
 
 /**
  * @brief 闭环使能且逆变桥运行时，将本拍调制度写入 ePWM3/4 比较寄存器。

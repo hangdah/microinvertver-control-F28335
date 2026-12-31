@@ -146,7 +146,7 @@ void DCDCControl_DisableV400Loop(DCDCControlController *p);
  * @param[in] adc 采样句柄，读取本拍 SEQ1 已换算的 V_in、V_75 与 I_L 实际值。
  * @return 无。
  */
-void DCDCControl_Calculate(DCDCControlController *p, volatile ADCSample *adc);
+void DCDCControl_Compute(DCDCControlController *p, volatile ADCSample *adc);
 
 /**
  * @brief 闭环使能时将本拍合成占空比写入 ePWM1。
@@ -168,6 +168,6 @@ void DCDCControl_AccumV400(DCDCControlController *p, volatile ADCSample *adc);
  * @param[in,out] p DC-DC 闭环句柄。
  * @return 无。
  */
-void DCDCControl_SlowCalculate(DCDCControlController *p);
+void DCDCControl_SlowCompute(DCDCControlController *p);
 
 #endif /* APP_APP_LIBRARIES_DCDC_CONTROL_H_ */

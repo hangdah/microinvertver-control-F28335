@@ -304,7 +304,7 @@ if P.DCDC_CTRL_MODE == 0
         vCnt    = 0;
         vBusAvg = vSum / P.DCDC_VLOOP_DIV;
         vSum    = 0.0;
-        [iRef, vInt] = dcdc_pi_calculate(vInt, DCDC_VRef - vBusAvg, ...
+        [iRef, vInt] = dcdc_pi_compute(vInt, DCDC_VRef - vBusAvg, ...
             P.DCDC_V_KP, vKiTs, P.DCDC_IREF_MIN, P.DCDC_IREF_MAX);
     end
 else
@@ -314,7 +314,7 @@ else
 end
 
 % 电流内环每拍执行（50 kHz）
-[dutyClosed, iInt] = dcdc_pi_calculate(iInt, iRef - I_L_Inst, ...
+[dutyClosed, iInt] = dcdc_pi_compute(iInt, iRef - I_L_Inst, ...
     P.DCDC_I_KP, iKiTs, P.DCDC_DUTY_MIN, P.DCDC_DUTY_MAX);
 
 Boost_DutyCmd = dutyClosed;
@@ -323,7 +323,7 @@ VBus_Avg      = vBusAvg;
 Duty_Closed   = dutyClosed;
 end
 
-function [out, nextInt] = dcdc_pi_calculate(currInt, err, kp, kiTs, outMin, outMax)
+function [out, nextInt] = dcdc_pi_compute(currInt, err, kp, kiTs, outMin, outMax)
 candInt = currInt + kiTs * err;
 out     = kp * err + candInt;
 nextInt = currInt;

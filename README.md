@@ -138,7 +138,7 @@ PowerApp_Timer1_IRQn()  每 5 ms
 │  ├─ Inverter  → inverter_controller          启停、调幅值
 │  ├─ DC-DC 环  → dcdc_control_controller      方案一两级解耦/单电流环闭环软启动、动态限流与停机联动
 │  └─ 逆变环    → inverter_control_controller  闭环软启动使能与停机联动
-└─ DCDCControl_SlowCalculate()   V_400 整周期均值就绪且外外环使能时微调 V75Ref（钳位 70～80 V）
+└─ DCDCControl_SlowCompute()   V_400 整周期均值就绪且外外环使能时微调 V75Ref（钳位 70～80 V）
 
 ADC_SEQ1_IRQn()  50 kHz（ePWM1 零点每 3 周期 SOCA）
 ├─ adc_sample               更新 Pair 0/1（V_in、I_in、V_75、I_L）：读取原始码 → 换算引脚电压 → 线性换算瞬时实际值
