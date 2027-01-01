@@ -3,7 +3,7 @@
 本文档规划基于 **TMS320F28335** 微型逆变器工程的 **最简 SFRA（Software Frequency Response Analyzer）** 实现方案，涵盖 **整体架构与 DSP 少计算原则**、**正交解调数学原理**、**DSP 端模块设计**、**SCI-A 串口通信协议**、**MATLAB 上位机架构蓝图** 以及 **Bode 图实战测量步骤（如何挂载、如何插入探针、如何获取与校验数据）**。
 
 > **关联文档**：控制架构与中断调度见 [Control.md](./Control.md)；硬件外设与引脚映射见 [HW.md](./HW.md)；实测记录见 [Test_Result.md](./Test_Result.md)。
-> **对应源码**：[APP/sfra.c](../APP/sfra.c)、[APP/APP_Libraries/sfra.h](../APP/APP_Libraries/sfra.h)、[APP/sci.c](../APP/sci.c)、[APP/APP_Libraries/sci.h](../APP/APP_Libraries/sci.h)、[APP/APP_Libraries/power_config.h](../APP/APP_Libraries/power_config.h)、[matlab/sfra/](../matlab/sfra/)。
+> **对应源码**：[APP/sfra.c](../APP/sfra.c)、[APP/APP_Libraries/sfra.h](../APP/APP_Libraries/sfra.h)、[APP/sci.c](../APP/sci.c)、[APP/APP_Libraries/sci.h](../APP/APP_Libraries/sci.h)、[APP/APP_Libraries/power_config.h](../APP/APP_Libraries/power_config.h)、[sfra/matlab/](../sfra/matlab/)、[sfra/html/](../sfra/html/)。
 > **当前状态**：SCI/SFRA 配置已集中至 `power_config.h` 第 7 节（默认 `POWER_CFG_SFRA_ENABLE = 0U` 零开销），基础初始化（`power_app.c`）、后台全速任务（`power_bg.c` → `PowerBg_SFRATask()`）与停机/急停联锁（`power_state.c`）均已接入，未接入任何闭环探针；实操手册见 [sfra_boost_openloop_guide.md](./sfra_boost_openloop_guide.md)。
 
 ---
@@ -203,29 +203,33 @@ sequenceDiagram
 
 ---
 
-## 五、MATLAB 上位机架构与使用说明（已实现）
+## 五、上位机架构与使用说明（MATLAB + HTML 双上位机，已实现）
 
-上位机代码位于 [matlab/sfra/](../matlab/sfra/)，采用纯基础 MATLAB（R2019b+ `serialport`，**不依赖 Control System Toolbox**）模块化实现，可直接复用扫描 Boost、逆变器及软件自环不同环路。
+上位机统一存放在根目录 `sfra/` 下，提供 **HTML（Web Serial 零安装秒开版）** 与 **MATLAB（无缝对接离线分析版）** 两套上位机，共用完全相同的 DSP 串口协议，均支持 **`Test Connect` 直观握手**、**自由命名 + 可选保存自定义预设（也可不保存直接开扫）** 以及**手动按钮保存、绝不自动写盘**：
 
-### 5.1 文件清单与模块划分
+### 5.1 目录与模块划分
 
 ```text
-matlab/sfra/
-├─ sfra_gui.m            独立上位机 GUI：串口选择/Ping/参数编辑/启停/离线 Demo/实时 Bode/手动按钮保存（不自动保存）
-├─ launch_sfra_gui.bat   Windows 命令行一键启动脚本：不打开 MATLAB 桌面直接拉起上位机，关闭窗口自动退出
-├─ sfra_run.m            脚本方式主入口：默认关闭自动保存，扫频后通过 Bode 图窗按钮手动保存
-├─ sfra_presets.m        6 套开箱即用预设模板（self_lpf / boost_gid / boost_ti / boost_tv75 / inv_ti / inv_tv）
-├─ sfra_plan_freqs.m     扫频计划生成器：对数布点、50/100 Hz 谐波避让、20 ms 整周期对齐、双精度 k1/k2、自适应拍数
-├─ sfra_comm.m           SCI-A 串口通信封装：打开/Ping/单频点下发/id 校验/E 错误码/重试/onCleanup 安全急停
-├─ sfra_postprocess.m    复数响应 H(jw)、dB/unwrap 相位、对数插值 PM/GM/fc 计算与分类型削波自检
-├─ sfra_plot_bode.m      英文标注 Bode 绘图（含右上角手动 Save Data / Save PNG 按钮，支持叠加理论模型）
-└─ sfra_selftest.m       无硬件离线自检脚本：单精度仿真 F28335 旋转内核与 50 Hz 强基波抵消，上板前一键验证
+sfra/
+├─ html/                     HTML Web Serial 独立上位机（零 CDN、零 Python/MATLAB 依赖）
+│  ├─ index.html             单文件上位机：Web Serial 串口 + Test Connect、自由命名与 localStorage 自定义预设、英文高清 Canvas Bode（悬停读数）、手动 Save CSV/PNG、Load Ref CSV 叠图、中文 Help (?)、Offline Demo
+│  └─ launch_sfra_web.bat    Windows 双击启动器：调用自带 PowerShell 起本地 127.0.0.1:18335 并自动拉起浏览器启用 Web Serial
+└─ matlab/                   MATLAB 纯基础版上位机（R2019b+ serialport，零 Control System Toolbox 依赖）
+   ├─ sfra_gui.m             独立上位机 GUI：串口选择/Test Connect/自由命名与自定义预设/启停/Offline Demo/中文 Help (?)/手动按钮保存
+   ├─ launch_sfra_gui.bat    Windows 双击/命令行启动脚本：不打开 MATLAB 桌面直接拉起上位机，关闭窗口自动退出
+   ├─ sfra_run.m             脚本方式主入口：默认关闭自动保存，扫频后通过 Bode 图窗按钮手动保存
+   ├─ sfra_presets.m         默认起步配置与 user_presets.json 自定义预设读写管理（支持 save / list / delete）
+   ├─ sfra_plan_freqs.m      扫频计划生成器：对数布点、50/100 Hz 谐波避让、20 ms 整周期对齐、双精度 k1/k2、自适应拍数
+   ├─ sfra_comm.m            SCI-A 串口通信封装：打开/握手/单频点下发/id 校验/E 错误码/重试/onCleanup 安全急停
+   ├─ sfra_postprocess.m     复数响应 H(jw)、dB/unwrap 相位、对数插值 PM/GM/fc 计算与分类型削波自检
+   ├─ sfra_plot_bode.m       英文标注 Bode 绘图（含右上角手动 Save Data / Save PNG 按钮，支持叠加理论模型）
+   └─ sfra_selftest.m        无硬件离线自检脚本：单精度仿真 F28335 旋转内核与 50 Hz 强基波抵消，上板前一键验证
 ```
 
 **快速运行**：
-1. **命令行直接启动图形上位机（推荐，不打开 MATLAB 桌面）**：确保 MATLAB `bin` 目录已加入 Windows `PATH`，在终端执行 `.\matlab\sfra\launch_sfra_gui.bat`（或直接双击），即可弹出独立上位机窗口；界面内支持 **Ping**、**Start Sweep**、**Stop (S)**、**Offline Demo** 以及 **Save Data (.mat/.csv)** / **Save PNG** 手动保存按钮，**绝不自动保存**，关闭窗口后自动退出后台 MATLAB。
-2. **无硬件离线自检**：在 MATLAB 中切换至 `matlab/sfra/` 目录执行 `sfra_selftest`（或在终端执行 `matlab -batch "cd('matlab/sfra'); sfra_selftest"`），验证一阶低通、311 V 50 Hz 强基波正交抵消与 RHPZ 裕度提取全部通过。
-3. **脚本方式联机扫频**：也可直接修改 [sfra_run.m](../matlab/sfra/sfra_run.m) 顶部的 `portName` 与 `presetName` 运行（默认 `saveResults = false`，通过终图右上角按钮手动保存）。默认推荐保存目录 `matlab/sfra/results/` 已被 `.gitignore` 忽略。
+1. **HTML 网页上位机（秒开，推荐日常调板）**：使用 Chrome 或 Edge，双击 [sfra/html/launch_sfra_web.bat](../sfra/html/launch_sfra_web.bat)（或将 [sfra/html/index.html](../sfra/html/index.html) 部署至 HTTPS / GitHub Pages），点击 **Connect** → **Test Connect** 测试连接，填好 **Name** 和参数（可按需点 **Save** 存为预设，也可不存直接扫），点击 **Save CSV** 导出的文件可直接用 MATLAB `readtable()` 读取分析。
+2. **MATLAB 图形上位机（不打开 MATLAB 桌面）**：确保 MATLAB `bin` 目录已加入 Windows `PATH`，直接双击 [sfra/matlab/launch_sfra_gui.bat](../sfra/matlab/launch_sfra_gui.bat)（或在终端执行 `.\sfra\matlab\launch_sfra_gui.bat`），支持自定义预设保存至 `sfra/matlab/user_presets.json`（已被 `.gitignore` 忽略）及手动导出 `.mat/.csv/.png`，关闭窗口自动退出后台 MATLAB。
+3. **MATLAB 无硬件离线自检与脚本模式**：在 MATLAB 中切换至 `sfra/matlab/` 执行 `sfra_selftest`（或终端执行 `matlab -batch "cd('sfra/matlab'); sfra_selftest"`）；也可修改 [sfra_run.m](../sfra/matlab/sfra_run.m) 顶部配置运行。默认推荐保存目录 `sfra/matlab/results/` 已被 `.gitignore` 忽略。
 
 ### 5.2 核心模块详细设计逻辑
 

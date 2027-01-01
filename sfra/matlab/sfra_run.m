@@ -13,15 +13,19 @@ clear; clc;
 
 %% ==================== 1. 用户配置区 ====================
 portName       = 'COM3';            % 修改为实际串口号（可用 serialportlist 查看）
-presetName     = 'self_lpf';        % 可选: 'self_lpf' | 'boost_gid' | 'boost_ti' | 'boost_tv75' | 'inv_ti' | 'inv_tv'
+presetName     = 'default';         % 'default' 或在 sfra_gui 中保存的自定义预设名称
 enableLivePlot = true;              % true: 每测完 1 点实时刷新英文 Bode 预览图
 saveResults    = false;             % 默认关闭自动保存；请使用 Bode 图窗右上角按钮手动保存（或改为 true）
 
-% 加载预设参数；如需微调频率范围、幅值或分段幅值表，可直接覆写 cfg 字段
+% 加载配置；可按需自由改名、选模式或微调参数（无需保存预设也能直接扫）
 cfg = sfra_presets(presetName);
+% cfg.presetName  = 'boost_gid_24V';
+% cfg.measureType = 'plant';        % 'plant' | 'open_loop' | 'closed_loop'
+% cfg = sfra_presets('apply_line_sync', cfg, 'none'); % 'none' | 'avoid100' | 'align50'
+% cfg.fs     = 50000;
 % cfg.fStart = 50;
-% cfg.fStop  = 5000;
-% cfg.amp    = 0.01;
+% cfg.fStop  = 10000;
+% cfg.amp    = 0.005;
 % cfg.ampSchedule = [50, 0.005; 1000, 0.01; 10000, 0.02];
 
 %% ==================== 2. 生成扫频计划 ====================
@@ -41,10 +45,10 @@ fprintf('============================================================\n');
 sp = sfra_comm('open', portName, cfg.baudRate);
 cleanupObj = onCleanup(@() sfra_comm('close', sp)); %#ok<NASGU>
 
-fprintf('Pinging DSP ("P") ... ');
+fprintf('Testing connection ("P") ... ');
 if ~sfra_comm('ping', sp)
-    error('sfra_run:PingFailed', ...
-        'No "OK,SFRA" response from DSP on %s. Check wiring (GPIO35/36), baud rate, and SFRA_ENABLE.', ...
+    error('sfra_run:ConnectFailed', ...
+        'No "OK,SFRA" response from DSP on %s. Check wiring (GPIO35/36), baud rate, and POWER_CFG_SFRA_ENABLE.', ...
         portName);
 end
 fprintf('OK (OK,SFRA)\n');
@@ -156,7 +160,8 @@ else
         mkdir(resultsDir);
     end
     stamp    = datestr(now, 'yyyymmdd_HHMMSS');
-    baseName = sprintf('sfra_%s_%s', cfg.presetName, stamp);
+    tag      = sfra_presets('sanitize_tag', cfg.presetName);
+    baseName = sprintf('sfra_%s_%s', tag, stamp);
 
     matPath = fullfile(resultsDir, [baseName '.mat']);
     csvPath = fullfile(resultsDir, [baseName '.csv']);

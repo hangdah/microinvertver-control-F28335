@@ -1,0 +1,2005 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>F28335 SFRA Host Utility (Web Serial)</title>
+<style>
+  :root {
+    --bg: #f3f5f9;
+    --panel: #ffffff;
+    --border: #dce2ec;
+    --text: #1c2434;
+    --muted: #64748b;
+    --primary: #1d63dc;
+    --primary-hover: #154eb5;
+    --success: #16803c;
+    --success-hover: #11662f;
+    --danger: #c62828;
+    --danger-hover: #9f1f1f;
+    --warn: #b45309;
+    --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .app {
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+  }
+  /* Left sidebar */
+  .sidebar {
+    width: 330px;
+    min-width: 310px;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: 12px;
+    gap: 10px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+  }
+  .brand .sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    background: #fbfcfe;
+  }
+  .card-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: #334155;
+    margin: 0 0 8px 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .row:last-child { margin-bottom: 0; }
+  .row label {
+    width: 86px;
+    color: #475569;
+    font-size: 12px;
+    flex-shrink: 0;
+  }
+  input[type="number"], input[type="text"], select {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 3px 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    background: #fff;
+    color: var(--text);
+    font-size: 12.5px;
+    outline: none;
+  }
+  input:focus, select:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(29, 99, 220, 0.14);
+  }
+  input:disabled, select:disabled {
+    background: #f1f5f9;
+    color: #64748b;
+  }
+  button {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+    background: #fff;
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  }
+  button:hover:not(:disabled) { background: #f1f5f9; }
+  button:disabled { opacity: 0.48; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+  .btn-success {
+    background: var(--success);
+    border-color: var(--success);
+    color: #fff;
+  }
+  .btn-success:hover:not(:disabled) { background: var(--success-hover); }
+  .btn-danger {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #fff;
+  }
+  .btn-danger:hover:not(:disabled) { background: var(--danger-hover); }
+  .btn-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .btn-grid-3 {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 6px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    color: #475569;
+  }
+  .pill.ok { background: #dcfce7; color: #166534; }
+  .pill.err { background: #fee2e2; color: #991b1b; }
+  .pill.run { background: #dbeafe; color: #1e40af; }
+  .banner {
+    font-size: 11.5px;
+    line-height: 1.45;
+    padding: 7px 9px;
+    border-radius: 6px;
+    background: #fffbeb;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    display: none;
+  }
+  .banner.show { display: block; }
+  .log-box {
+    width: 100%;
+    height: 120px;
+    resize: vertical;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 11.5px;
+    line-height: 1.4;
+    padding: 6px 8px;
+    border: 1px solid #cbd5e1;
+    border-radius: 5px;
+    background: #0f172a;
+    color: #e2e8f0;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  /* Main right workspace */
+  .main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    padding: 12px 14px;
+    gap: 10px;
+  }
+  .topbar {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(120px, 1fr)) minmax(180px, 1.3fr);
+    gap: 10px;
+  }
+  .metric {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    box-shadow: var(--shadow);
+  }
+  .metric .k {
+    font-size: 11px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .metric .v {
+    font-size: 17px;
+    font-weight: 700;
+    margin-top: 2px;
+    font-variant-numeric: tabular-nums;
+  }
+  .metric .v.good { color: var(--success); }
+  .metric .v.warn { color: var(--warn); }
+  .progress-wrap {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .progress-top {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: #475569;
+    margin-bottom: 5px;
+    font-weight: 600;
+  }
+  .progress-bar {
+    height: 8px;
+    background: #e2e8f0;
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--primary);
+    transition: width 0.12s linear;
+  }
+  .plot-card {
+    flex: 1;
+    min-height: 0;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    padding: 8px 10px 6px 10px;
+  }
+  .plot-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    gap: 8px;
+  }
+  .plot-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #0f172a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .hover-readout {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 12px;
+    color: #334155;
+    background: #f1f5f9;
+    border: 1px solid #dce2ec;
+    border-radius: 5px;
+    padding: 2px 8px;
+    white-space: nowrap;
+  }
+  .canvas-wrap {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+  }
+  canvas#bodeCanvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: crosshair;
+  }
+
+  /* Help modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.48);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 999;
+    padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(760px, 95vw);
+    max-height: 88vh;
+    background: #fff;
+    border-radius: 10px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-hd {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .modal-bd {
+    padding: 14px 18px;
+    overflow-y: auto;
+    line-height: 1.65;
+    font-size: 13px;
+    color: #1e293b;
+  }
+  .modal-bd h3 {
+    margin: 12px 0 6px 0;
+    font-size: 13.5px;
+    color: var(--primary);
+    border-left: 3px solid var(--primary);
+    padding-left: 8px;
+  }
+  .modal-bd h3:first-child { margin-top: 0; }
+  .modal-bd ul { margin: 4px 0 8px 0; padding-left: 20px; }
+  .modal-bd li { margin-bottom: 4px; }
+  .modal-bd code {
+    background: #f1f5f9;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-family: Consolas, monospace;
+    font-size: 12px;
+  }
+  .modal-ft {
+    padding: 10px 16px;
+    border-top: 1px solid var(--border);
+    text-align: right;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Left Control Sidebar -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div>
+        <h1>F28335 SFRA Host</h1>
+        <div class="sub">Web Serial &middot; Zero-Dependency Bode Analyzer</div>
+      </div>
+      <button id="btnHelp" title="Parameter Guide (Chinese)">Help (?)</button>
+    </div>
+
+    <div id="serialWarn" class="banner"></div>
+
+    <!-- 1. Serial Connection -->
+    <section class="card">
+      <div class="card-title">
+        <span>1. Serial (SCI-A)</span>
+        <span id="connPill" class="pill">Disconnected</span>
+      </div>
+      <div class="row">
+        <label for="inpBaud">Baud (bps)</label>
+        <input id="inpBaud" type="number" value="115200" min="9600" step="1">
+      </div>
+      <div class="btn-grid-2" style="margin-top:6px;">
+        <button id="btnConnect" class="btn-primary">Connect</button>
+        <button id="btnDisconnect" disabled>Close</button>
+      </div>
+      <div style="margin-top:6px;">
+        <button id="btnTestConn" style="width:100%;" disabled>Test Connect</button>
+      </div>
+    </section>
+
+    <!-- 2. Sweep Parameters -->
+    <section class="card">
+      <div class="card-title">
+        <span>2. Sweep Parameters</span>
+        <span id="estTime" style="font-weight:500;color:var(--muted);font-size:11px;">Est: -- s</span>
+      </div>
+      <div class="row">
+        <label for="selSaved">Saved</label>
+        <select id="selSaved">
+          <option value="">(Custom / Unsaved)</option>
+        </select>
+        <button id="btnDelPreset" style="height:28px;padding:0 8px;flex-shrink:0;" disabled>Delete</button>
+      </div>
+      <div class="row">
+        <label for="inpName">Name</label>
+        <input id="inpName" type="text" value="custom_sweep" placeholder="e.g. boost_gid_24V">
+        <button id="btnSavePreset" style="height:28px;padding:0 10px;flex-shrink:0;">Save</button>
+      </div>
+      <div class="row">
+        <label for="selMode">Mode</label>
+        <select id="selMode">
+          <option value="plant">plant (G_id / G_vi)</option>
+          <option value="open_loop">open_loop (T: fc/PM/GM)</option>
+          <option value="closed_loop">closed_loop (T_cl)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="selLineSync">Line Sync</label>
+        <select id="selLineSync">
+          <option value="none">None</option>
+          <option value="avoid100">Avoid 100 Hz</option>
+          <option value="align50">Align 50 Hz (20 ms)</option>
+        </select>
+      </div>
+      <div class="row">
+        <label for="inpFs">fs (Hz)</label>
+        <input id="inpFs" type="number" step="any">
+      </div>
+      <div class="row">
+        <label for="inpFStart">fStart (Hz)</label>
+        <input id="inpFStart" type="number" step="any">
+      </div>
+      <div class="row">
+        <label for="inpFStop">fStop (Hz)</label>
+        <input id="inpFStop" type="number" step="any">
+      </div>
+      <div class="row">
+        <label for="inpPts">Pts / Dec</label>
+        <input id="inpPts" type="number" min="2" max="100" step="1">
+      </div>
+      <div class="row">
+        <label for="inpAmp">Amp</label>
+        <input id="inpAmp" type="number" step="any">
+      </div>
+    </section>
+
+    <!-- 3. Run Control -->
+    <section class="card">
+      <div class="card-title"><span>3. Run Control</span></div>
+      <div class="btn-grid-2">
+        <button id="btnStart" class="btn-success" disabled>Start Sweep</button>
+        <button id="btnStop" class="btn-danger">Stop (S)</button>
+      </div>
+      <div style="margin-top:6px;">
+        <button id="btnDemo" style="width:100%;">Offline Demo (No Hardware)</button>
+      </div>
+    </section>
+
+    <!-- 4. Manual Save & Reference -->
+    <section class="card">
+      <div class="card-title"><span>4. Manual Save (No Auto-Save)</span></div>
+      <div class="btn-grid-2">
+        <button id="btnSaveCsv" disabled>Save CSV</button>
+        <button id="btnSavePng" disabled>Save PNG</button>
+      </div>
+      <div class="btn-grid-2" style="margin-top:6px;">
+        <button id="btnLoadRef">Load Ref CSV</button>
+        <button id="btnClearRef" disabled>Clear Ref</button>
+      </div>
+      <input id="fileRef" type="file" accept=".csv,text/csv" style="display:none;">
+    </section>
+
+    <!-- 5. Console Log -->
+    <section class="card" style="flex:1;display:flex;flex-direction:column;min-height:140px;">
+      <div class="card-title">
+        <span>5. Status Log</span>
+        <button id="btnClearLog" style="height:22px;font-size:11px;padding:0 7px;">Clear</button>
+      </div>
+      <div id="logBox" class="log-box"></div>
+    </section>
+  </aside>
+
+  <!-- Right Workspace -->
+  <main class="main">
+    <div class="topbar">
+      <div class="metric">
+        <div class="k">Crossover fc</div>
+        <div id="mFc" class="v">--</div>
+      </div>
+      <div class="metric">
+        <div class="k">Phase Margin PM</div>
+        <div id="mPm" class="v">--</div>
+      </div>
+      <div class="metric">
+        <div class="k">Phase Cross f180</div>
+        <div id="mF180" class="v">--</div>
+      </div>
+      <div class="metric">
+        <div class="k">Gain Margin GM</div>
+        <div id="mGm" class="v">--</div>
+      </div>
+      <div class="metric progress-wrap">
+        <div class="progress-top">
+          <span id="progText">Idle</span>
+          <span id="progPct">0%</span>
+        </div>
+        <div class="progress-bar"><div id="progFill" class="progress-fill"></div></div>
+      </div>
+    </div>
+
+    <section class="plot-card">
+      <div class="plot-header">
+        <div id="plotTitle" class="plot-title">SFRA Bode Plot (Idle)</div>
+        <div id="hoverReadout" class="hover-readout">Hover plot to inspect point</div>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="bodeCanvas"></canvas>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- Chinese Help Modal -->
+<div id="helpModal" class="modal-backdrop">
+  <div class="modal">
+    <div class="modal-hd">
+      <span>SFRA 上位机参数与实测说明（Web Serial 版）</span>
+      <button id="btnCloseHelpTop">Close</button>
+    </div>
+    <div class="modal-bd">
+      <h3>1. 串口连接（Serial SCI-A）</h3>
+      <ul>
+        <li><strong>浏览器要求</strong>：请使用 <strong>Chrome 或 Edge</strong>。本地双击 <code>sfra/html/launch_sfra_web.bat</code>（自动启动本地 <code>localhost</code>）或部署到 HTTPS（如 GitHub Pages）即可直接使用串口；直接双击 <code>index.html</code>（<code>file://</code>）仅可运行 <code>Offline Demo</code>。</li>
+        <li><strong>硬件接线</strong>：F28335 <code>GPIO35 (TX)</code> / <code>GPIO36 (RX)</code> / <code>GND</code> 经<strong>电气隔离 USB-TTL 模块</strong>接电脑。高压实测严禁电脑地直接接副边高压地。</li>
+        <li><strong>Baud</strong>：默认 <code>115200</code>，须与 <code>APP/APP_Libraries/power_config.h</code> 中 <code>POWER_CFG_SFRA_BAUDRATE</code> 一致。</li>
+        <li><strong>Test Connect</strong>：发送握手命令 <code>P\n</code> 检测连接，收到 <code>OK,SFRA</code> 表示串口链路与 DSP 后台 <code>PowerBg_SFRATask()</code> 正常。</li>
+      </ul>
+
+      <h3>2. 扫频参数与自定义预设（Sweep Parameters）</h3>
+      <ul>
+        <li><strong>Saved / Delete</strong>：加载或删除你保存在本浏览器的自定义预设；默认停在 <code>(Custom / Unsaved)</code>，<strong>不保存预设也可以直接改名开扫</strong>。</li>
+        <li><strong>Name / Save</strong>：自定义本次测量名称（如 <code>boost_gid_24V</code>、<code>inv_tv_50Hz</code>），自动用于图表标题和导出文件名；需要复用时点击 <strong>Save</strong> 保存（同名覆盖、新名新增）。</li>
+        <li><strong>Mode</strong>：
+          <code>plant</code>（测被控对象如 <code>G_id</code> / <code>G_vi</code>）、
+          <code>open_loop</code>（测开环增益 <code>T(s)</code>，自动标注 <code>fc/PM/GM</code>）、
+          <code>closed_loop</code>（测闭环响应）。
+        </li>
+        <li><strong>Line Sync</strong>：
+          <code>None</code>（常规纯整周期）、
+          <code>Avoid 100 Hz</code>（Boost 带逆变载避开 100 Hz 谐波）、
+          <code>Align 50 Hz</code>（逆变带 50 Hz 基波时强制 20 ms 整周期正交对齐并避开奇次谐波）。
+        </li>
+        <li><strong>fs (Hz)（极易填错）</strong>：指 <code>SFRA_INJECT/SFRA_COLLECT</code> <strong>探针实际执行频率（控制频率），不是 PWM 开关频率！</strong> Boost 电流环和逆变环填 <code>50000</code>；Boost <code>V_75</code> 中环（10 分频）填 <code>5000</code>。</li>
+        <li><strong>fStart / fStop (Hz)</strong>：起止频率。受奈奎斯特采样定理限制，必须满足 <code>0 &lt; fStart &lt; fStop &lt; 0.49 * fs</code>（如 <code>fs=50000</code> 时上限 <code>&lt; 24500 Hz</code>，工程常用 <code>5000 ~ 15000 Hz</code>）。</li>
+        <li><strong>Pts / Dec</strong>：每十倍频点数，推荐 <code>15 ~ 25</code>。</li>
+        <li><strong>Amp</strong>：注入正弦峰值幅值，量纲与注入点一致（占空比 <code>0.005~0.02</code>、电流 <code>0.05~0.3 A</code>、75 V 电压 <code>0.5~2 V</code>、逆变电压 <code>3~8 V</code>）。DSP 端 <code>POWER_CFG_SFRA_MAX_AMP</code> 做最终安全硬限幅。</li>
+      </ul>
+
+      <h3>3. 启停与离线演示（Run Control）</h3>
+      <ul>
+        <li><strong>Start Sweep</strong>：先自动执行 Test Connect 握手，再逐频点发送 <code>M,&lt;id&gt;,&lt;k1&gt;,&lt;k2&gt;,&lt;amp&gt;,&lt;settleN&gt;,&lt;measN&gt;\n</code> 并实时刷新右侧 Bode 图。</li>
+        <li><strong>Stop (S)</strong>：急停按钮，立即中止扫频并向 DSP 发送 <code>S\n</code> 撤销扰动；已测频点仍保留在图上可手动保存。</li>
+        <li><strong>Offline Demo</strong>：无需接硬件，内置与 <code>APP/sfra.c</code> 一致的 IEEE-754 单精度增量旋转内核，模拟实测扫频与裕度提取。</li>
+      </ul>
+
+      <h3>4. 手动保存与参考叠图（Manual Save）</h3>
+      <ul>
+        <li>本上位机<strong>绝不自动保存</strong>任何文件，扫频满意后再点击按钮导出：</li>
+        <li><strong>Save CSV</strong>：导出 <code>freq_Hz, mag_dB, phase_deg, XI, XQ, YI, YQ, X_amp, Y_amp</code>，格式与 <code>sfra/matlab/</code> 完全一致，MATLAB 直接 <code>readtable()</code> 导入分析。</li>
+        <li><strong>Save PNG</strong>：导出 1800&times;1200 高清纯白底英文 Bode 图（不含左侧控制面板），可直接插入报告或论文。</li>
+        <li><strong>Load Ref CSV</strong>：导入历史扫频或 PLECS 导出的 CSV（包含 <code>freq_Hz, mag_dB, phase_deg</code> 三列即可），以橙色虚线叠加对比。</li>
+      </ul>
+
+      <h3>5. 裕度与 Boost 开环实测提醒</h3>
+      <ul>
+        <li><strong>fc / PM / f180 / GM</strong>：分别为 0 dB 穿越频率、相位裕度（通常要求 <code>&ge; 45~60 deg</code>）、-180&deg; 穿越频率与增益裕度（通常要求 <code>&ge; 6~10 dB</code>）。</li>
+        <li><strong>测 Boost <code>G_id</code> / <code>G_vi</code></strong>：75 V 侧必须接纯阻性或电子负载 CR 模式，<strong>严禁使用 CV 恒压模式</strong>；详细操作见 <code>md/sfra_boost_openloop_guide.md</code>。</li>
+      </ul>
+    </div>
+    <div class="modal-ft">
+      <button id="btnCloseHelp" class="btn-primary">关闭 (Close)</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ==================== 1. Default Config & Custom Preset Storage ==================== */
+  const STORAGE_KEY = 'f28335_sfra_user_presets_v1';
+
+  const DEFAULT_CFG = {
+    presetName: 'custom_sweep',
+    titleEn: 'custom_sweep (plant, fs = 50000 Hz)',
+    measureType: 'plant',
+    lineSyncMode: 'none',
+    fs: 50000, baudRate: 115200,
+    fStart: 50, fStop: 10000, ptsPerDec: 20, amp: 0.01,
+    settleCycles: 8, minSettleSec: 0.02, maxSettleSec: 0.5,
+    measCycles: 15, minMeasSec: 0.08, maxMeasSec: 1.5,
+    alignLineFreqHz: 0, avoidLineFreqHz: 0, avoidHarmonics: [], avoidBandHz: 2.0,
+    phaseWrapMode: 'pm180', maxRetries: 2
+  };
+
+  function applyLineSync(cfg, mode) {
+    cfg.lineSyncMode = mode || 'none';
+    if (cfg.lineSyncMode === 'avoid100') {
+      cfg.alignLineFreqHz = 0;
+      cfg.avoidLineFreqHz = 100;
+      cfg.avoidHarmonics  = [1, 2, 3];
+      cfg.avoidBandHz     = 3.0;
+    } else if (cfg.lineSyncMode === 'align50') {
+      cfg.alignLineFreqHz = 50;
+      cfg.avoidLineFreqHz = 50;
+      cfg.avoidHarmonics  = [1, 3, 5, 7, 9, 11, 13, 15];
+      cfg.avoidBandHz     = 2.0;
+    } else {
+      cfg.alignLineFreqHz = 0;
+      cfg.avoidLineFreqHz = 0;
+      cfg.avoidHarmonics  = [];
+      cfg.avoidBandHz     = 2.0;
+    }
+    return cfg;
+  }
+
+  function sanitizeFileTag(name) {
+    const clean = String(name || '').trim().replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '');
+    return clean || 'custom_sweep';
+  }
+
+  function loadUserPresets() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function storeUserPresets(map) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
+      return true;
+    } catch (err) {
+      log(`[ERR] Failed to save preset to localStorage: ${err.message}`);
+      return false;
+    }
+  }
+
+  /* ==================== 2. DOM Elements & App State ==================== */
+  const el = id => document.getElementById(id);
+  const dom = {
+    serialWarn: el('serialWarn'), connPill: el('connPill'),
+    inpBaud: el('inpBaud'), btnConnect: el('btnConnect'), btnDisconnect: el('btnDisconnect'), btnTestConn: el('btnTestConn'),
+    selSaved: el('selSaved'), btnDelPreset: el('btnDelPreset'),
+    inpName: el('inpName'), btnSavePreset: el('btnSavePreset'),
+    selMode: el('selMode'), selLineSync: el('selLineSync'),
+    inpFs: el('inpFs'), inpFStart: el('inpFStart'), inpFStop: el('inpFStop'),
+    inpPts: el('inpPts'), inpAmp: el('inpAmp'), estTime: el('estTime'),
+    btnStart: el('btnStart'), btnStop: el('btnStop'), btnDemo: el('btnDemo'),
+    btnSaveCsv: el('btnSaveCsv'), btnSavePng: el('btnSavePng'),
+    btnLoadRef: el('btnLoadRef'), btnClearRef: el('btnClearRef'), fileRef: el('fileRef'),
+    logBox: el('logBox'), btnClearLog: el('btnClearLog'),
+    mFc: el('mFc'), mPm: el('mPm'), mF180: el('mF180'), mGm: el('mGm'),
+    progText: el('progText'), progPct: el('progPct'), progFill: el('progFill'),
+    plotTitle: el('plotTitle'), hoverReadout: el('hoverReadout'), canvas: el('bodeCanvas'),
+    btnHelp: el('btnHelp'), helpModal: el('helpModal'), btnCloseHelp: el('btnCloseHelp'), btnCloseHelpTop: el('btnCloseHelpTop')
+  };
+
+  const state = {
+    port: null,
+    reader: null,
+    writer: null,
+    readLoopActive: false,
+    lineQueue: [],
+    lineWaiters: [],
+    running: false,
+    stopRequested: false,
+    userPresets: loadUserPresets(),
+    cfg: { ...DEFAULT_CFG },
+    lastCfg: null,
+    lastRes: null,
+    refModel: null,
+    hoverIdx: -1,
+    plotLayout: null
+  };
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  function log(msg) {
+    const ts = new Date().toTimeString().slice(0, 8);
+    dom.logBox.textContent += `[${ts}] ${msg}\n`;
+    dom.logBox.scrollTop = dom.logBox.scrollHeight;
+  }
+
+  /* ==================== 3. Web Serial Layer (Raw Reader, Zero Lock Deadlock) ==================== */
+  function checkSerialSupport() {
+    if (!('serial' in navigator)) {
+      let reason = '当前浏览器不支持 Web Serial API，请使用 Chrome 或 Edge。';
+      if (location.protocol === 'file:') {
+        reason = '检测到以 file:// 直接打开，浏览器安全策略已禁用 Web Serial。请双击同目录 launch_sfra_web.bat（或部署至 HTTPS）即可使用串口；当前仍可点击 Offline Demo 体验全部界面与导出功能。';
+      }
+      dom.serialWarn.textContent = reason;
+      dom.serialWarn.classList.add('show');
+      dom.btnConnect.disabled = true;
+      log('[INFO] Web Serial unavailable in current context; Offline Demo is ready.');
+    }
+  }
+
+  function pushIncomingLine(line) {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    if (state.lineWaiters.length > 0) {
+      const waiter = state.lineWaiters.shift();
+      clearTimeout(waiter.timer);
+      waiter.resolve(trimmed);
+    } else {
+      state.lineQueue.push(trimmed);
+      if (state.lineQueue.length > 64) state.lineQueue.shift();
+    }
+  }
+
+  function flushLineQueue() {
+    state.lineQueue.length = 0;
+  }
+
+  function rejectAllWaiters(reason) {
+    while (state.lineWaiters.length > 0) {
+      const w = state.lineWaiters.shift();
+      clearTimeout(w.timer);
+      w.reject(new Error(reason));
+    }
+  }
+
+  function waitForLine(timeoutMs) {
+    if (state.lineQueue.length > 0) {
+      return Promise.resolve(state.lineQueue.shift());
+    }
+    return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject, timer: null };
+      waiter.timer = setTimeout(() => {
+        const idx = state.lineWaiters.indexOf(waiter);
+        if (idx >= 0) state.lineWaiters.splice(idx, 1);
+        reject(new Error(`Timeout (${(timeoutMs / 1000).toFixed(2)} s)`));
+      }, timeoutMs);
+      state.lineWaiters.push(waiter);
+    });
+  }
+
+  async function startReadLoop() {
+    let carry = '';
+    state.readLoopActive = true;
+    try {
+      while (state.port && state.port.readable && state.readLoopActive) {
+        state.reader = state.port.readable.getReader();
+        try {
+          while (state.readLoopActive) {
+            const { value, done } = await state.reader.read();
+            if (done) break;
+            if (value) {
+              carry += decoder.decode(value, { stream: true });
+              const parts = carry.split(/\r?\n/);
+              carry = parts.pop();
+              for (const line of parts) pushIncomingLine(line);
+            }
+          }
+        } finally {
+          try { state.reader.releaseLock(); } catch (_) {}
+          state.reader = null;
+        }
+      }
+    } catch (err) {
+      if (state.readLoopActive) {
+        log(`[ERR] Serial read error: ${err.message}`);
+        rejectAllWaiters(err.message);
+      }
+    }
+  }
+
+  async function serialWriteLine(cmd) {
+    if (!state.port || !state.port.writable) throw new Error('Serial port is not open.');
+    if (!state.writer) state.writer = state.port.writable.getWriter();
+    await state.writer.write(encoder.encode(cmd + '\n'));
+  }
+
+  async function connectSerial() {
+    try {
+      const baudRate = parseInt(dom.inpBaud.value, 10);
+      if (!Number.isFinite(baudRate) || baudRate <= 0) {
+        log('[ERR] Invalid baud rate.');
+        return;
+      }
+      const port = await navigator.serial.requestPort();
+      await port.open({ baudRate, dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none' });
+      state.port = port;
+      state.writer = port.writable.getWriter();
+      flushLineQueue();
+      startReadLoop();
+      updateConnUI(true);
+      log(`[OK] Serial opened @ ${baudRate} bps.`);
+    } catch (err) {
+      if (err.name !== 'NotFoundError') {
+        log(`[ERR] Failed to open port: ${err.message}`);
+      }
+    }
+  }
+
+  async function sendStopCommand(quiet = false) {
+    if (!state.port || !state.port.writable) return;
+    try {
+      await serialWriteLine('S');
+      if (!quiet) log('[TX] S (STOP sent to DSP)');
+    } catch (_) {}
+  }
+
+  async function disconnectSerial() {
+    state.stopRequested = true;
+    await sendStopCommand(true);
+    state.readLoopActive = false;
+    rejectAllWaiters('Port closed');
+    try { if (state.reader) await state.reader.cancel(); } catch (_) {}
+    try { if (state.writer) { state.writer.releaseLock(); state.writer = null; } } catch (_) {}
+    try { if (state.port) await state.port.close(); } catch (_) {}
+    state.port = null;
+    updateConnUI(false);
+    log('[INFO] Serial port closed.');
+  }
+
+  async function pingDsp() {
+    flushLineQueue();
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      await serialWriteLine('P');
+      const deadline = performance.now() + 1500;
+      while (performance.now() < deadline) {
+        const rem = Math.max(50, deadline - performance.now());
+        try {
+          const line = await waitForLine(rem);
+          if (line === 'OK,SFRA') return true;
+        } catch (_) {
+          break;
+        }
+      }
+    }
+    return false;
+  }
+
+  async function measureSinglePoint(pt, maxRetries) {
+    const cmd = `M,${pt.id},${pt.k1.toExponential(7)},${pt.k2.toExponential(7)},${Number(pt.amp.toPrecision(6))},${pt.settleN},${pt.measN}`;
+    if (cmd.length >= 95) {
+      throw new Error(`Command exceeds 95 bytes (${cmd.length}): ${cmd}`);
+    }
+
+    let lastErr = '';
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (state.stopRequested) throw new Error('Stopped by user');
+      flushLineQueue();
+      await serialWriteLine(cmd);
+
+      const deadline = performance.now() + pt.timeoutSec * 1000;
+      while (performance.now() < deadline) {
+        if (state.stopRequested) throw new Error('Stopped by user');
+        const rem = Math.max(50, deadline - performance.now());
+        let line;
+        try {
+          line = await waitForLine(rem);
+        } catch (err) {
+          lastErr = err.message;
+          break;
+        }
+
+        if (line.startsWith('E,')) {
+          const parts = line.split(',');
+          const code = parseInt(parts[2] || '0', 10);
+          const codeMap = { 1: 'FORMAT_ERROR', 2: 'STEP_OUT_OF_RANGE', 3: 'MEASN_ZERO' };
+          const msg = codeMap[code] || 'UNKNOWN';
+          if (code === 2 || code === 3) {
+            throw new Error(`DSP rejected id=${pt.id} with code=${code} (${msg})`);
+          }
+          lastErr = `DSP format error (${line})`;
+          break;
+        }
+
+        if (line.startsWith('R,')) {
+          const parts = line.split(',');
+          if (parts.length === 6) {
+            const rxId = parseInt(parts[1], 10);
+            const vals = parts.slice(2).map(Number);
+            if (rxId === pt.id && vals.every(Number.isFinite)) {
+              return { XI: vals[0], XQ: vals[1], YI: vals[2], YQ: vals[3], retries: attempt };
+            }
+            lastErr = `Frame mismatch or NaN: ${line}`;
+          }
+        }
+      }
+
+      if (attempt < maxRetries && !state.stopRequested) {
+        log(`[WARN] id=${pt.id} retry ${attempt + 1}/${maxRetries} (${lastErr})`);
+        await sendStopCommand(true);
+        await sleep(50);
+      }
+    }
+    throw new Error(`Point id=${pt.id} failed: ${lastErr}`);
+  }
+
+  /* ==================== 4. Frequency Planner (Aligned with sfra_plan_freqs.m) ==================== */
+  function shiftAwayFromHarmonics(fIn, cfg) {
+    let fOut = fIn;
+    if (!cfg.avoidLineFreqHz || !cfg.avoidHarmonics || cfg.avoidHarmonics.length === 0) return fOut;
+    for (const h of cfg.avoidHarmonics) {
+      const fh = cfg.avoidLineFreqHz * h;
+      if (Math.abs(fOut - fh) < cfg.avoidBandHz) {
+        fOut = fOut >= fh ? fh + cfg.avoidBandHz : Math.max(cfg.fStart * 0.8, fh - cfg.avoidBandHz);
+      }
+    }
+    return fOut;
+  }
+
+  function adjustBinAvoidLine(mIn, nLine, measN, fs, cfg) {
+    const maxBin = Math.floor(0.48 * measN);
+    let mOut = Math.min(Math.max(1, mIn), maxBin);
+    const isForbidden = m => {
+      if (m % nLine === 0) return true;
+      if (cfg.avoidLineFreqHz > 0 && cfg.avoidHarmonics && cfg.avoidHarmonics.length > 0) {
+        const f = (m * fs) / measN;
+        for (const h of cfg.avoidHarmonics) {
+          if (Math.abs(f - cfg.avoidLineFreqHz * h) < cfg.avoidBandHz) return true;
+        }
+      }
+      return false;
+    };
+    if (!isForbidden(mOut)) return mOut;
+    const span = Math.max(nLine, 10);
+    for (let d = 1; d <= span; d++) {
+      if (mOut + d <= maxBin && !isForbidden(mOut + d)) return mOut + d;
+      if (mOut - d >= 1 && !isForbidden(mOut - d)) return mOut - d;
+    }
+    return mOut;
+  }
+
+  function buildSweepPlan(cfg) {
+    const fs = cfg.fs;
+    if (!(fs > 0)) throw new Error('fs must be positive.');
+    if (!(cfg.fStart > 0 && cfg.fStop > cfg.fStart && cfg.fStop < 0.49 * fs)) {
+      throw new Error(`Frequency range [${cfg.fStart}, ${cfg.fStop}] Hz must satisfy 0 < fStart < fStop < 0.49*fs (${(0.49 * fs).toFixed(1)} Hz).`);
+    }
+    if (!(cfg.ptsPerDec >= 2)) throw new Error('Pts / Dec must be >= 2.');
+    if (!(cfg.amp >= 0)) throw new Error('Amp must be >= 0.');
+
+    const decades = Math.log10(cfg.fStop / cfg.fStart);
+    const nTarget = Math.max(2, Math.round(decades * cfg.ptsPerDec) + 1);
+    const useLineAlign = cfg.alignLineFreqHz > 0;
+    const lineSamples = useLineAlign ? Math.round(fs / cfg.alignLineFreqHz) : 0;
+
+    const rawPts = [];
+    for (let k = 0; k < nTarget; k++) {
+      const logF = Math.log10(cfg.fStart) + (k / (nTarget - 1)) * decades;
+      let fReq = shiftAwayFromHarmonics(Math.pow(10, logF), cfg);
+      fReq = Math.min(Math.max(fReq, cfg.fStart * 0.8), 0.48 * fs);
+
+      let fActual, measN;
+      if (useLineAlign) {
+        const minDur = Math.max(cfg.minMeasSec, cfg.measCycles / fReq);
+        let nLine = Math.max(2, Math.ceil(minDur * cfg.alignLineFreqHz));
+        const maxLine = Math.max(2, Math.floor(cfg.maxMeasSec * cfg.alignLineFreqHz));
+        nLine = Math.min(nLine, maxLine);
+        measN = nLine * lineSamples;
+        let m = Math.max(1, Math.round((fReq * measN) / fs));
+        m = adjustBinAvoidLine(m, nLine, measN, fs, cfg);
+        fActual = (m * fs) / measN;
+      } else {
+        let measCycles = Math.max(cfg.measCycles, Math.ceil(cfg.minMeasSec * fReq));
+        if (measCycles / fReq > cfg.maxMeasSec) {
+          measCycles = Math.max(2, Math.floor(cfg.maxMeasSec * fReq));
+        }
+        measN = Math.max(4, Math.round((measCycles * fs) / fReq));
+        fActual = (measCycles * fs) / measN;
+      }
+
+      let settleDur = Math.max(cfg.settleCycles / fActual, cfg.minSettleSec);
+      settleDur = Math.min(settleDur, cfg.maxSettleSec);
+      const settleN = Math.max(0, Math.round(settleDur * fs));
+      rawPts.push({ freq_Hz: fActual, settleN, measN });
+    }
+
+    rawPts.sort((a, b) => a.freq_Hz - b.freq_Hz);
+    const pts = [];
+    let totalEstSec = 0;
+    for (const p of rawPts) {
+      if (pts.length > 0 && Math.abs(p.freq_Hz - pts[pts.length - 1].freq_Hz) < 1e-6) continue;
+      const dTheta = (2 * Math.PI * p.freq_Hz) / fs;
+      const k1 = 2 * Math.pow(Math.sin(0.5 * dTheta), 2);
+      const k2 = Math.sin(dTheta);
+      if (!(k1 > 0 && k1 < 2 && k2 > 0 && k2 <= 1)) {
+        throw new Error(`Invalid k1/k2 at ${p.freq_Hz.toFixed(2)} Hz.`);
+      }
+      const measSec = (p.settleN + p.measN) / fs;
+      totalEstSec += measSec + 0.05;
+      pts.push({
+        id: pts.length + 1,
+        freq_Hz: p.freq_Hz,
+        dTheta, k1, k2,
+        amp: cfg.amp,
+        settleN: p.settleN,
+        measN: p.measN,
+        timeoutSec: 2.0 * measSec + 1.5
+      });
+    }
+    return { pts, totalEstSec };
+  }
+
+  /* ==================== 5. Post-Processing & Margins ==================== */
+  function unwrapDeg(rawDeg) {
+    if (rawDeg.length === 0) return [];
+    const out = [rawDeg[0]];
+    for (let i = 1; i < rawDeg.length; i++) {
+      let d = rawDeg[i] - rawDeg[i - 1];
+      while (d > 180) d -= 360;
+      while (d < -180) d += 360;
+      out.push(out[i - 1] + d);
+    }
+    return out;
+  }
+
+  function postProcess(points, cfg) {
+    const n = points.length;
+    const freq_Hz = [], mag_dB = [], rawPh = [], X_amp = [], Y_amp = [], clipMask = [];
+    const XI = [], XQ = [], YI = [], YQ = [];
+
+    for (let i = 0; i < n; i++) {
+      const p = points[i];
+      freq_Hz.push(p.freq_Hz);
+      XI.push(p.XI); XQ.push(p.XQ); YI.push(p.YI); YQ.push(p.YQ);
+
+      // X = XI - j*XQ, Y = YI - j*YQ => H = Y / X
+      const xr = p.XI, xi = -p.XQ;
+      const yr = p.YI, yi = -p.YQ;
+      const den = xr * xr + xi * xi;
+      const xa = 2 * Math.sqrt(den);
+      const ya = 2 * Math.hypot(yr, yi);
+      X_amp.push(xa); Y_amp.push(ya);
+
+      if (den > 1e-24) {
+        const hr = (yr * xr + yi * xi) / den;
+        const hi = (yi * xr - yr * xi) / den;
+        const mag = Math.hypot(hr, hi);
+        mag_dB.push(20 * Math.log10(Math.max(mag, 1e-15)));
+        rawPh.push(Math.atan2(hi, hr) * (180 / Math.PI));
+      } else {
+        mag_dB.push(NaN);
+        rawPh.push(NaN);
+      }
+
+      const checkClip = (cfg.measureType === 'plant' || cfg.measureType === 'closed_loop');
+      clipMask.push(checkClip && p.amp > 1e-12 && xa < 0.8 * p.amp);
+    }
+
+    const phase_deg = unwrapDeg(rawPh.map(v => Number.isFinite(v) ? v : 0));
+    if (phase_deg.length > 0) {
+      let shift = 0;
+      if (cfg.phaseWrapMode === 'neg360') {
+        while (phase_deg[0] + shift > 0) shift -= 360;
+        while (phase_deg[0] + shift <= -360) shift += 360;
+      } else {
+        while (phase_deg[0] + shift > 180) shift -= 360;
+        while (phase_deg[0] + shift <= -180) shift += 360;
+      }
+      for (let i = 0; i < phase_deg.length; i++) phase_deg[i] += shift;
+    }
+
+    // Gain crossover fc & PM
+    let fc_Hz = NaN, PM_deg = NaN;
+    const downCross = [], anyCross = [];
+    for (let i = 0; i < n - 1; i++) {
+      const m1 = mag_dB[i], m2 = mag_dB[i + 1];
+      const p1 = phase_deg[i], p2 = phase_deg[i + 1];
+      if (![m1, m2, p1, p2].every(Number.isFinite)) continue;
+      if (m1 === 0 || m1 * m2 < 0) {
+        const a = m1 === m2 ? 0 : (0 - m1) / (m2 - m1);
+        const f = Math.pow(10, Math.log10(freq_Hz[i]) + a * (Math.log10(freq_Hz[i + 1]) - Math.log10(freq_Hz[i])));
+        const pm = 180 + (p1 + a * (p2 - p1));
+        anyCross.push({ f, pm });
+        if (m1 > 0 && m2 <= 0) downCross.push({ f, pm });
+      }
+    }
+    const chosenGc = downCross.length > 0 ? downCross[downCross.length - 1] : anyCross[anyCross.length - 1];
+    if (chosenGc) { fc_Hz = chosenGc.f; PM_deg = chosenGc.pm; }
+
+    // Phase crossover f180 & GM
+    let f180_Hz = NaN, GM_dB = NaN;
+    for (let i = 0; i < n - 1; i++) {
+      const m1 = mag_dB[i], m2 = mag_dB[i + 1];
+      const p1 = phase_deg[i], p2 = phase_deg[i + 1];
+      if (![m1, m2, p1, p2].every(Number.isFinite)) continue;
+      const d1 = p1 + 180, d2 = p2 + 180;
+      if (d1 === 0 || d1 * d2 < 0) {
+        const a = d1 === d2 ? 0 : (0 - d1) / (d2 - d1);
+        const f = Math.pow(10, Math.log10(freq_Hz[i]) + a * (Math.log10(freq_Hz[i + 1]) - Math.log10(freq_Hz[i])));
+        const gm = -(m1 + a * (m2 - m1));
+        if (Number.isNaN(GM_dB) || gm < GM_dB) { f180_Hz = f; GM_dB = gm; }
+      }
+    }
+
+    return { freq_Hz, mag_dB, phase_deg, XI, XQ, YI, YQ, X_amp, Y_amp, clipMask, fc_Hz, PM_deg, f180_Hz, GM_dB };
+  }
+
+  /* ==================== 6. High-DPI Canvas Bode Renderer (English Labels) ==================== */
+  function niceRange(vals, minSpan, padFrac) {
+    const valid = vals.filter(Number.isFinite);
+    if (valid.length === 0) return [-20, 20];
+    let lo = Math.min(...valid), hi = Math.max(...valid);
+    if (hi - lo < minSpan) {
+      const mid = 0.5 * (lo + hi);
+      lo = mid - minSpan / 2;
+      hi = mid + minSpan / 2;
+    }
+    const pad = (hi - lo) * padFrac;
+    return [lo - pad, hi + pad];
+  }
+
+  function niceTicks(lo, hi, maxTicks) {
+    const span = hi - lo;
+    if (!(span > 0)) return [lo];
+    const rough = span / maxTicks;
+    const pow10 = Math.pow(10, Math.floor(Math.log10(rough)));
+    const norm = rough / pow10;
+    let step = pow10;
+    if (norm > 5) step = 10 * pow10;
+    else if (norm > 2) step = 5 * pow10;
+    else if (norm > 1) step = 2 * pow10;
+    const start = Math.ceil(lo / step) * step;
+    const ticks = [];
+    for (let v = start; v <= hi + step * 1e-6; v += step) {
+      ticks.push(Math.abs(v) < 1e-9 ? 0 : v);
+    }
+    return ticks;
+  }
+
+  function renderBodeToCanvas(canvas, res, cfg, refModel, opts = {}) {
+    const isExport = !!opts.isExport;
+    const dpr = isExport ? 1 : (window.devicePixelRatio || 1);
+    const W = isExport ? canvas.width : canvas.clientWidth;
+    const H = isExport ? canvas.height : canvas.clientHeight;
+    if (!isExport) {
+      if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+        canvas.width = Math.round(W * dpr);
+        canvas.height = Math.round(H * dpr);
+      }
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    // Background
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, W, H);
+
+    const scale = isExport ? 1.5 : 1.0;
+    const padL = 68 * scale, padR = 26 * scale;
+    const padT = (isExport ? 50 : 14) * scale;
+    const padB = 46 * scale;
+    const gapY = 26 * scale;
+    const plotW = Math.max(120, W - padL - padR);
+    const plotH = Math.max(80, (H - padT - padB - gapY) / 2);
+
+    const magBox = { x: padL, y: padT, w: plotW, h: plotH };
+    const phBox  = { x: padL, y: padT + plotH + gapY, w: plotW, h: plotH };
+
+    if (isExport && cfg) {
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 ${15 * scale}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      let t = cfg.titleEn || 'SFRA Bode Plot';
+      if (cfg.measureType === 'open_loop' && res) {
+        const fcS = Number.isFinite(res.fc_Hz) ? `${res.fc_Hz.toFixed(1)} Hz` : 'N/A';
+        const pmS = Number.isFinite(res.PM_deg) ? `${res.PM_deg.toFixed(1)} deg` : 'N/A';
+        const gmS = Number.isFinite(res.GM_dB) ? `${res.GM_dB.toFixed(2)} dB` : 'N/A';
+        t += `  |  fc = ${fcS}, PM = ${pmS}, GM = ${gmS}`;
+      }
+      ctx.fillText(t, W / 2, 28 * scale);
+    }
+
+    // Determine frequency bounds
+    const allF = [];
+    if (res && res.freq_Hz.length) allF.push(...res.freq_Hz);
+    if (refModel && refModel.freq_Hz.length) allF.push(...refModel.freq_Hz);
+    let fMin = allF.length ? Math.min(...allF) : (cfg ? cfg.fStart : 10);
+    let fMax = allF.length ? Math.max(...allF) : (cfg ? cfg.fStop : 10000);
+    if (!(fMax > fMin)) { fMin = 10; fMax = 10000; }
+    const logMin = Math.log10(fMin * 0.9);
+    const logMax = Math.log10(fMax * 1.1);
+
+    const allMag = [];
+    const allPh = [];
+    if (res) { allMag.push(...res.mag_dB); allPh.push(...res.phase_deg); }
+    if (refModel) { allMag.push(...refModel.mag_dB); allPh.push(...refModel.phase_deg); }
+    const [magLo, magHi] = niceRange(allMag, 10, 0.12);
+    const [phLo, phHi]   = niceRange(allPh, 45, 0.12);
+
+    const mapX = f => magBox.x + ((Math.log10(f) - logMin) / (logMax - logMin)) * magBox.w;
+    const mapYMag = m => magBox.y + (1 - (m - magLo) / (magHi - magLo)) * magBox.h;
+    const mapYPh  = p => phBox.y  + (1 - (p - phLo) / (phHi - phLo)) * phBox.h;
+
+    if (!isExport) {
+      state.plotLayout = { magBox, phBox, logMin, logMax, mapX, mapYMag, mapYPh };
+    }
+
+    const drawGridAndAxes = (box, yLo, yHi, mapY, yLabel, showXLabels) => {
+      // Log X grid
+      const dStart = Math.floor(logMin), dEnd = Math.ceil(logMax);
+      for (let d = dStart; d <= dEnd; d++) {
+        for (let m = 1; m <= 9; m++) {
+          const f = m * Math.pow(10, d);
+          const x = mapX(f);
+          if (x < box.x - 0.5 || x > box.x + box.w + 0.5) continue;
+          ctx.beginPath();
+          ctx.strokeStyle = m === 1 ? '#cbd5e1' : '#eef2f6';
+          ctx.lineWidth = (m === 1 ? 1.0 : 0.7) * scale;
+          ctx.moveTo(x, box.y);
+          ctx.lineTo(x, box.y + box.h);
+          ctx.stroke();
+
+          if (showXLabels && m === 1) {
+            ctx.fillStyle = '#475569';
+            ctx.font = `${11 * scale}px Consolas, monospace`;
+            ctx.textAlign = 'center';
+            const lbl = f >= 1000 ? `${f / 1000}k` : `${f}`;
+            ctx.fillText(lbl, x, box.y + box.h + 15 * scale);
+          }
+        }
+      }
+
+      // Linear Y grid
+      const yTicks = niceTicks(yLo, yHi, 6);
+      ctx.font = `${11 * scale}px Consolas, monospace`;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      for (const tv of yTicks) {
+        const y = mapY(tv);
+        if (y < box.y - 0.5 || y > box.y + box.h + 0.5) continue;
+        ctx.beginPath();
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 0.9 * scale;
+        ctx.moveTo(box.x, y);
+        ctx.lineTo(box.x + box.w, y);
+        ctx.stroke();
+
+        ctx.fillStyle = '#475569';
+        ctx.fillText(Number.isInteger(tv) ? String(tv) : tv.toFixed(1), box.x - 7 * scale, y);
+      }
+
+      // Border
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1.1 * scale;
+      ctx.strokeRect(box.x, box.y, box.w, box.h);
+
+      // Y label
+      ctx.save();
+      ctx.translate(18 * scale, box.y + box.h / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = `700 ${12 * scale}px "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(yLabel, 0, 0);
+      ctx.restore();
+    };
+
+    drawGridAndAxes(magBox, magLo, magHi, mapYMag, 'Magnitude (dB)', false);
+    drawGridAndAxes(phBox,  phLo,  phHi,  mapYPh,  'Phase (deg)', true);
+
+    // X axis label
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 ${12 * scale}px "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('Frequency (Hz)', phBox.x + phBox.w / 2, phBox.y + phBox.h + 36 * scale);
+
+    // Helper clipped drawing inside a subplot
+    const inBox = (box, fn) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(box.x, box.y, box.w, box.h);
+      ctx.clip();
+      fn();
+      ctx.restore();
+    };
+
+    // 0 dB & -180 deg reference lines
+    inBox(magBox, () => {
+      const y0 = mapYMag(0);
+      ctx.setLineDash([4 * scale, 4 * scale]);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 1.0 * scale;
+      ctx.beginPath(); ctx.moveTo(magBox.x, y0); ctx.lineTo(magBox.x + magBox.w, y0); ctx.stroke();
+      ctx.setLineDash([]);
+    });
+    inBox(phBox, () => {
+      const y180 = mapYPh(-180);
+      ctx.setLineDash([4 * scale, 4 * scale]);
+      ctx.strokeStyle = '#b91c1c';
+      ctx.lineWidth = 1.0 * scale;
+      ctx.beginPath(); ctx.moveTo(phBox.x, y180); ctx.lineTo(phBox.x + phBox.w, y180); ctx.stroke();
+      ctx.setLineDash([]);
+    });
+
+    const drawSeries = (box, fArr, yArr, mapY, color, dashed, drawDots, clipMask) => {
+      inBox(box, () => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.0 * scale;
+        ctx.setLineDash(dashed ? [7 * scale, 5 * scale] : []);
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < fArr.length; i++) {
+          if (!Number.isFinite(yArr[i])) { started = false; continue; }
+          const x = mapX(fArr[i]), y = mapY(yArr[i]);
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        if (drawDots) {
+          for (let i = 0; i < fArr.length; i++) {
+            if (!Number.isFinite(yArr[i])) continue;
+            const x = mapX(fArr[i]), y = mapY(yArr[i]);
+            ctx.beginPath();
+            ctx.fillStyle = (clipMask && clipMask[i]) ? '#dc2626' : '#ffffff';
+            ctx.strokeStyle = (clipMask && clipMask[i]) ? '#dc2626' : color;
+            ctx.lineWidth = 1.5 * scale;
+            ctx.arc(x, y, 3.2 * scale, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+      });
+    };
+
+    // Reference model curve
+    if (refModel && refModel.freq_Hz.length) {
+      drawSeries(magBox, refModel.freq_Hz, refModel.mag_dB, mapYMag, '#d95319', true, false, null);
+      drawSeries(phBox,  refModel.freq_Hz, refModel.phase_deg, mapYPh, '#d95319', true, false, null);
+    }
+
+    // Measured curve & open-loop margin markers
+    if (res && res.freq_Hz.length) {
+      if (cfg && cfg.measureType === 'open_loop') {
+        if (Number.isFinite(res.fc_Hz)) {
+          const xFc = mapX(res.fc_Hz);
+          inBox(magBox, () => {
+            ctx.setLineDash([5 * scale, 4 * scale]);
+            ctx.strokeStyle = '#16803c';
+            ctx.lineWidth = 1.2 * scale;
+            ctx.beginPath(); ctx.moveTo(xFc, magBox.y); ctx.lineTo(xFc, magBox.y + magBox.h); ctx.stroke();
+            ctx.setLineDash([]);
+          });
+          inBox(phBox, () => {
+            ctx.setLineDash([5 * scale, 4 * scale]);
+            ctx.strokeStyle = '#16803c';
+            ctx.lineWidth = 1.2 * scale;
+            ctx.beginPath(); ctx.moveTo(xFc, phBox.y); ctx.lineTo(xFc, phBox.y + phBox.h); ctx.stroke();
+            ctx.setLineDash([]);
+            if (Number.isFinite(res.PM_deg)) {
+              ctx.strokeStyle = '#16803c';
+              ctx.lineWidth = 2.6 * scale;
+              ctx.beginPath();
+              ctx.moveTo(xFc, mapYPh(-180));
+              ctx.lineTo(xFc, mapYPh(res.PM_deg - 180));
+              ctx.stroke();
+            }
+          });
+        }
+        if (Number.isFinite(res.f180_Hz) && Number.isFinite(res.GM_dB)) {
+          const xGm = mapX(res.f180_Hz);
+          inBox(magBox, () => {
+            ctx.setLineDash([5 * scale, 4 * scale]);
+            ctx.strokeStyle = '#a2142f';
+            ctx.lineWidth = 1.2 * scale;
+            ctx.beginPath(); ctx.moveTo(xGm, magBox.y); ctx.lineTo(xGm, magBox.y + magBox.h); ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.strokeStyle = '#a2142f';
+            ctx.lineWidth = 2.6 * scale;
+            ctx.beginPath();
+            ctx.moveTo(xGm, mapYMag(0));
+            ctx.lineTo(xGm, mapYMag(-res.GM_dB));
+            ctx.stroke();
+          });
+          inBox(phBox, () => {
+            ctx.setLineDash([5 * scale, 4 * scale]);
+            ctx.strokeStyle = '#a2142f';
+            ctx.lineWidth = 1.2 * scale;
+            ctx.beginPath(); ctx.moveTo(xGm, phBox.y); ctx.lineTo(xGm, phBox.y + phBox.h); ctx.stroke();
+            ctx.setLineDash([]);
+          });
+        }
+      }
+
+      drawSeries(magBox, res.freq_Hz, res.mag_dB, mapYMag, '#0072bd', false, true, res.clipMask);
+      drawSeries(phBox,  res.freq_Hz, res.phase_deg, mapYPh, '#0072bd', false, true, res.clipMask);
+    }
+
+    // Legend box (top-right inside Mag subplot)
+    const legendItems = [{ label: 'Measured SFRA', color: '#0072bd', dashed: false }];
+    if (refModel && refModel.freq_Hz.length) {
+      legendItems.push({ label: refModel.label || 'Reference CSV', color: '#d95319', dashed: true });
+    }
+    const legW = 165 * scale, legH = (legendItems.length * 18 + 10) * scale;
+    const legX = magBox.x + magBox.w - legW - 10 * scale, legY = magBox.y + 8 * scale;
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1 * scale;
+    ctx.fillRect(legX, legY, legW, legH);
+    ctx.strokeRect(legX, legY, legW, legH);
+    ctx.font = `${11 * scale}px "Segoe UI", sans-serif`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    legendItems.forEach((it, idx) => {
+      const y = legY + (14 + idx * 18) * scale;
+      ctx.strokeStyle = it.color;
+      ctx.lineWidth = 2 * scale;
+      ctx.setLineDash(it.dashed ? [5 * scale, 3 * scale] : []);
+      ctx.beginPath(); ctx.moveTo(legX + 8 * scale, y); ctx.lineTo(legX + 30 * scale, y); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillText(it.label, legX + 36 * scale, y);
+    });
+
+    // Interactive hover cursor
+    if (!isExport && res && state.hoverIdx >= 0 && state.hoverIdx < res.freq_Hz.length) {
+      const i = state.hoverIdx;
+      const hx = mapX(res.freq_Hz[i]);
+      const drawHoverLine = (box, yVal, mapY) => {
+        inBox(box, () => {
+          ctx.setLineDash([3, 3]);
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(hx, box.y); ctx.lineTo(hx, box.y + box.h); ctx.stroke();
+          ctx.setLineDash([]);
+          if (Number.isFinite(yVal)) {
+            const hy = mapY(yVal);
+            ctx.beginPath();
+            ctx.fillStyle = '#0f172a';
+            ctx.arc(hx, hy, 5, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.fillStyle = '#38bdf8';
+            ctx.arc(hx, hy, 2.5, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        });
+      };
+      drawHoverLine(magBox, res.mag_dB[i], mapYMag);
+      drawHoverLine(phBox, res.phase_deg[i], mapYPh);
+    }
+
+    ctx.restore();
+  }
+
+  function redraw() {
+    renderBodeToCanvas(dom.canvas, state.lastRes, state.lastCfg || state.cfg, state.refModel, { isExport: false });
+  }
+
+  /* ==================== 7. Offline Single-Precision DSP Simulator ==================== */
+  function simPointSinglePrecision(pt, stepFn, initState) {
+    const f32 = Math.fround;
+    const k1f = f32(pt.k1), k2f = f32(pt.k2), ampf = f32(pt.amp);
+    let s = f32(0), c = f32(1);
+    let sumXI = f32(0), sumXQ = f32(0), sumYI = f32(0), sumYQ = f32(0);
+    let st = initState;
+
+    const total = pt.settleN + pt.measN;
+    for (let n = 0; n < total; n++) {
+      const xInj = ampf * s;
+      const out = stepFn(xInj, st);
+      const yOut = out[0];
+      st = out[1];
+
+      if (n >= pt.settleN) {
+        const xf = f32(xInj), yf = f32(yOut);
+        sumXI = f32(sumXI + f32(xf * c));
+        sumXQ = f32(sumXQ + f32(xf * s));
+        sumYI = f32(sumYI + f32(yf * c));
+        sumYQ = f32(sumYQ + f32(yf * s));
+      }
+
+      const sNext = f32(f32(s - f32(k1f * s)) + f32(k2f * c));
+      const cNext = f32(f32(c - f32(k1f * c)) - f32(k2f * s));
+      const norm = f32(f32(1.5) - f32(f32(0.5) * f32(f32(sNext * sNext) + f32(cNext * cNext))));
+      s = f32(sNext * norm);
+      c = f32(cNext * norm);
+    }
+
+    const invN = f32(1.0 / pt.measN);
+    // Match DSP 6-significant-digit scientific formatting
+    const q = v => Number(f32(v * invN).toExponential(5));
+    return { XI: q(sumXI), XQ: q(sumXQ), YI: q(sumYI), YQ: q(sumYQ), retries: 0 };
+  }
+
+  function buildTustinRhpz(wi, wp, wz, Ts) {
+    const K = 2 / Ts;
+    const den0 = K * (1 + K / wp);
+    return {
+      b: [(wi * (1 - K / wz)) / den0, (2 * wi) / den0, (wi * (1 + K / wz)) / den0],
+      a: [1, (-2 * K * K / wp) / den0, (-K * (1 - K / wp)) / den0]
+    };
+  }
+
+  /* ==================== 8. Sweep Execution (Hardware & Offline Demo) ==================== */
+  function readCfgFromUI() {
+    const cfg = { ...DEFAULT_CFG, ...state.cfg };
+    const nameRaw = dom.inpName.value.trim() || 'custom_sweep';
+    cfg.presetName    = nameRaw;
+    cfg.measureType   = dom.selMode.value;
+    cfg.phaseWrapMode = cfg.measureType === 'open_loop' ? 'neg360' : 'pm180';
+    cfg.baudRate      = parseInt(dom.inpBaud.value, 10);
+    cfg.fs            = parseFloat(dom.inpFs.value);
+    cfg.fStart        = parseFloat(dom.inpFStart.value);
+    cfg.fStop         = parseFloat(dom.inpFStop.value);
+    cfg.ptsPerDec     = parseInt(dom.inpPts.value, 10);
+    cfg.amp           = parseFloat(dom.inpAmp.value);
+    cfg.titleEn       = `${nameRaw} (${cfg.measureType}, fs = ${cfg.fs} Hz)`;
+    applyLineSync(cfg, dom.selLineSync.value);
+    return cfg;
+  }
+
+  function updateEstimate() {
+    try {
+      const plan = buildSweepPlan(readCfgFromUI());
+      dom.estTime.textContent = `Est: ${plan.totalEstSec.toFixed(1)} s (${plan.pts.length} pts)`;
+    } catch (_) {
+      dom.estTime.textContent = 'Est: invalid range';
+    }
+  }
+
+  function updateMetricsUI(res, cfg) {
+    const isOl = cfg && cfg.measureType === 'open_loop';
+    dom.mFc.textContent   = (isOl && Number.isFinite(res.fc_Hz))   ? `${res.fc_Hz.toFixed(1)} Hz` : '--';
+    dom.mPm.textContent   = (isOl && Number.isFinite(res.PM_deg))  ? `${res.PM_deg.toFixed(1)} deg` : '--';
+    dom.mF180.textContent = (isOl && Number.isFinite(res.f180_Hz)) ? `${res.f180_Hz.toFixed(1)} Hz` : '--';
+    dom.mGm.textContent   = (isOl && Number.isFinite(res.GM_dB))   ? `${res.GM_dB.toFixed(2)} dB` : '--';
+
+    dom.mPm.className = 'v' + (isOl && Number.isFinite(res.PM_deg) ? (res.PM_deg >= 45 ? ' good' : ' warn') : '');
+    dom.mGm.className = 'v' + (isOl && Number.isFinite(res.GM_dB)  ? (res.GM_dB  >= 6  ? ' good' : ' warn') : '');
+  }
+
+  function setProgress(done, total, text) {
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    dom.progText.textContent = text;
+    dom.progPct.textContent = `${pct}%`;
+    dom.progFill.style.width = `${pct}%`;
+  }
+
+  function setRunningUI(isRunning) {
+    state.running = isRunning;
+    const inputs = [dom.inpBaud, dom.selSaved, dom.btnDelPreset, dom.inpName, dom.btnSavePreset,
+                    dom.selMode, dom.selLineSync, dom.inpFs, dom.inpFStart, dom.inpFStop, dom.inpPts, dom.inpAmp,
+                    dom.btnConnect, dom.btnDisconnect, dom.btnTestConn, dom.btnStart, dom.btnDemo];
+    inputs.forEach(x => { x.disabled = isRunning; });
+    if (!isRunning) {
+      updateConnUI(!!state.port);
+      dom.btnDemo.disabled = false;
+      dom.inpBaud.disabled = !!state.port;
+      [dom.selSaved, dom.inpName, dom.btnSavePreset, dom.selMode, dom.selLineSync,
+       dom.inpFs, dom.inpFStart, dom.inpFStop, dom.inpPts, dom.inpAmp].forEach(x => { x.disabled = false; });
+      dom.btnDelPreset.disabled = !dom.selSaved.value;
+    }
+    const hasData = !isRunning && state.lastRes && state.lastRes.freq_Hz.length >= 2;
+    dom.btnSaveCsv.disabled = !hasData;
+    dom.btnSavePng.disabled = !hasData;
+  }
+
+  function updateConnUI(connected) {
+    dom.btnConnect.disabled = connected || !('serial' in navigator);
+    dom.btnDisconnect.disabled = !connected;
+    dom.btnTestConn.disabled = !connected;
+    dom.btnStart.disabled = !connected;
+    dom.inpBaud.disabled = connected;
+    dom.connPill.textContent = connected ? 'Connected' : 'Disconnected';
+    dom.connPill.className = 'pill ' + (connected ? 'ok' : '');
+  }
+
+  async function runHardwareSweep() {
+    if (state.running || !state.port) return;
+    let cfg, plan;
+    try {
+      cfg = readCfgFromUI();
+      plan = buildSweepPlan(cfg);
+    } catch (err) {
+      log(`[ERR] ${err.message}`);
+      return;
+    }
+
+    state.stopRequested = false;
+    state.lastCfg = cfg;
+    state.lastRes = null;
+    state.hoverIdx = -1;
+    setRunningUI(true);
+    dom.connPill.textContent = 'Sweeping';
+    dom.connPill.className = 'pill run';
+    dom.plotTitle.textContent = `Sweeping: ${cfg.titleEn}`;
+    setProgress(0, plan.pts.length, 'Testing connection...');
+
+    const collected = [];
+    const t0 = performance.now();
+    try {
+      const ok = await pingDsp();
+      if (!ok) throw new Error('No "OK,SFRA" response from DSP. Check wiring and POWER_CFG_SFRA_ENABLE.');
+      log(`[OK] Connection verified. Starting "${cfg.presetName}" (${plan.pts.length} pts, fs=${cfg.fs} Hz).`);
+
+      for (let i = 0; i < plan.pts.length; i++) {
+        if (state.stopRequested) break;
+        const pt = plan.pts[i];
+        setProgress(i, plan.pts.length, `Point ${i + 1}/${plan.pts.length} (${pt.freq_Hz.toFixed(1)} Hz)`);
+
+        const r = await measureSinglePoint(pt, cfg.maxRetries);
+        collected.push({ ...pt, ...r });
+        state.lastRes = postProcess(collected, cfg);
+        updateMetricsUI(state.lastRes, cfg);
+        redraw();
+
+        const k = collected.length - 1;
+        const warn = state.lastRes.clipMask[k] ? ' [WARN:CLIP]' : '';
+        log(`#${pt.id} f=${pt.freq_Hz.toFixed(1)} Hz | Mag=${state.lastRes.mag_dB[k].toFixed(2)} dB | Ph=${state.lastRes.phase_deg[k].toFixed(1)} deg${warn}`);
+      }
+
+      await sendStopCommand(true);
+      const sec = ((performance.now() - t0) / 1000).toFixed(1);
+      if (collected.length >= 2) {
+        dom.plotTitle.textContent = cfg.titleEn;
+        setProgress(collected.length, plan.pts.length,
+          state.stopRequested ? `Stopped (${collected.length}/${plan.pts.length})` : `Done in ${sec} s (Not saved)`);
+        log(`[DONE] ${collected.length}/${plan.pts.length} pts in ${sec} s. Use Save CSV / Save PNG buttons to export.`);
+      } else {
+        setProgress(0, 1, 'Aborted');
+      }
+    } catch (err) {
+      await sendStopCommand(true);
+      log(`[ERR] Sweep aborted: ${err.message}`);
+      setProgress(collected.length, plan.pts.length, 'Aborted');
+    } finally {
+      setRunningUI(false);
+    }
+  }
+
+  async function runOfflineDemo() {
+    if (state.running) return;
+    let cfg, plan;
+    try {
+      cfg = readCfgFromUI();
+      plan = buildSweepPlan(cfg);
+    } catch (err) {
+      log(`[ERR] ${err.message}`);
+      return;
+    }
+
+    state.stopRequested = false;
+    const isOl = cfg.measureType === 'open_loop';
+    const demoCfg = { ...cfg };
+    let stepFn, initState, refFreqs = [], refMag = [], refPh = [], refLabel = '';
+
+    if (isOl) {
+      // Simulate typical open-loop with RHPZ scaled to current fs
+      const fi = cfg.fs * 0.024, fp = cfg.fs * 0.09, fz = cfg.fs * 0.18;
+      const wi = 2 * Math.PI * fi, wp = 2 * Math.PI * fp, wz = 2 * Math.PI * fz;
+      const { b, a } = buildTustinRhpz(wi, wp, wz, 1 / cfg.fs);
+      demoCfg.titleEn = `Offline Demo RHPZ Open-Loop (fs = ${cfg.fs} Hz)`;
+      initState = [0, 0, 0, 0];
+      stepFn = (x, st) => {
+        const y = b[0] * x + b[1] * st[0] + b[2] * st[1] - a[1] * st[2] - a[2] * st[3];
+        return [y, [x, st[0], y, st[2]]];
+      };
+      refLabel = 'Analytical RHPZ Model';
+      for (const pt of plan.pts) {
+        const w = (2 * Math.PI * pt.freq_Hz) / cfg.fs;
+        const c1 = Math.cos(w), s1 = -Math.sin(w), c2 = Math.cos(2 * w), s2 = -Math.sin(2 * w);
+        const nr = b[0] + b[1] * c1 + b[2] * c2, ni = b[1] * s1 + b[2] * s2;
+        const dr = 1 + a[1] * c1 + a[2] * c2, di = a[1] * s1 + a[2] * s2;
+        const den = dr * dr + di * di;
+        const hr = (nr * dr + ni * di) / den, hi = (ni * dr - nr * di) / den;
+        refFreqs.push(pt.freq_Hz);
+        refMag.push(20 * Math.log10(Math.hypot(hr, hi)));
+        refPh.push(Math.atan2(hi, hr) * (180 / Math.PI));
+      }
+      refPh = unwrapDeg(refPh);
+      while (refPh[0] > 0) refPh = refPh.map(v => v - 360);
+    } else {
+      const aLpf = 1 - Math.exp(-2 * Math.PI * 0.01);
+      demoCfg.titleEn = `Offline Demo First-Order LPF (fc = ${(0.01 * cfg.fs).toFixed(1)} Hz, fs = ${cfg.fs} Hz)`;
+      initState = 0;
+      stepFn = (x, st) => { const y = st + aLpf * (x - st); return [y, y]; };
+      refLabel = 'Analytical Discrete LPF';
+      for (const pt of plan.pts) {
+        const w = (2 * Math.PI * pt.freq_Hz) / cfg.fs;
+        const dr = 1 - (1 - aLpf) * Math.cos(w), di = (1 - aLpf) * Math.sin(w);
+        const den = dr * dr + di * di;
+        const hr = (aLpf * dr) / den, hi = (-aLpf * di) / den;
+        refFreqs.push(pt.freq_Hz);
+        refMag.push(20 * Math.log10(Math.hypot(hr, hi)));
+        refPh.push(Math.atan2(hi, hr) * (180 / Math.PI));
+      }
+      refPh = unwrapDeg(refPh);
+    }
+
+    state.refModel = { freq_Hz: refFreqs, mag_dB: refMag, phase_deg: refPh, label: refLabel };
+    dom.btnClearRef.disabled = false;
+    state.lastCfg = demoCfg;
+    state.lastRes = null;
+    state.hoverIdx = -1;
+    setRunningUI(true);
+    dom.plotTitle.textContent = demoCfg.titleEn;
+    log(`[DEMO] Running single-precision DSP simulator (${plan.pts.length} pts)...`);
+
+    const collected = [];
+    const t0 = performance.now();
+    for (let i = 0; i < plan.pts.length; i++) {
+      if (state.stopRequested) break;
+      const pt = plan.pts[i];
+      // Cap simulated samples per point so browser stays ultra-snappy while preserving integer cycles
+      const simPt = { ...pt, settleN: Math.min(pt.settleN, 4000), measN: Math.min(pt.measN, 12000) };
+      if (simPt.measN < pt.measN) {
+        const cyc = Math.max(2, Math.round((simPt.measN * pt.freq_Hz) / cfg.fs));
+        simPt.measN = Math.max(4, Math.round((cyc * cfg.fs) / pt.freq_Hz));
+      }
+      const r = simPointSinglePrecision(simPt, stepFn, initState);
+      collected.push({ ...pt, ...r });
+      state.lastRes = postProcess(collected, demoCfg);
+      updateMetricsUI(state.lastRes, demoCfg);
+      setProgress(i + 1, plan.pts.length, `Demo ${i + 1}/${plan.pts.length} (${pt.freq_Hz.toFixed(1)} Hz)`);
+      redraw();
+      await sleep(8);
+    }
+
+    const sec = ((performance.now() - t0) / 1000).toFixed(2);
+    setProgress(collected.length, plan.pts.length, `Demo Done in ${sec} s (Not saved)`);
+    log(`[DEMO] Finished ${collected.length} pts in ${sec} s. Click Save CSV / Save PNG to test manual export.`);
+    setRunningUI(false);
+  }
+
+  /* ==================== 9. Manual Save (CSV / PNG) & Reference CSV Import ==================== */
+  function timestampStr() {
+    const d = new Date();
+    const p = n => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  }
+
+  function triggerDownload(blob, fileName) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function saveCsvManual() {
+    if (!state.lastRes || !state.lastCfg) return;
+    const r = state.lastRes;
+    const lines = ['freq_Hz,mag_dB,phase_deg,XI,XQ,YI,YQ,X_amp,Y_amp'];
+    for (let i = 0; i < r.freq_Hz.length; i++) {
+      lines.push([
+        r.freq_Hz[i].toFixed(6), r.mag_dB[i].toFixed(6), r.phase_deg[i].toFixed(6),
+        r.XI[i].toExponential(6), r.XQ[i].toExponential(6),
+        r.YI[i].toExponential(6), r.YQ[i].toExponential(6),
+        r.X_amp[i].toExponential(6), r.Y_amp[i].toExponential(6)
+      ].join(','));
+    }
+    const name = `sfra_${sanitizeFileTag(state.lastCfg.presetName)}_${timestampStr()}.csv`;
+    triggerDownload(new Blob([lines.join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' }), name);
+    log(`[SAVE] Exported CSV: ${name}`);
+  }
+
+  function savePngManual() {
+    if (!state.lastRes || !state.lastCfg) return;
+    const expCanvas = document.createElement('canvas');
+    expCanvas.width = 1800;
+    expCanvas.height = 1200;
+    renderBodeToCanvas(expCanvas, state.lastRes, state.lastCfg, state.refModel, { isExport: true });
+    const name = `sfra_${sanitizeFileTag(state.lastCfg.presetName)}_${timestampStr()}.png`;
+    expCanvas.toBlob(blob => {
+      if (blob) {
+        triggerDownload(blob, name);
+        log(`[SAVE] Exported clean 1800x1200 PNG: ${name}`);
+      }
+    }, 'image/png');
+  }
+
+  function importRefCsv(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      const f = [], m = [], p = [];
+      for (const line of lines) {
+        const cols = line.split(/[,\t;]+/).map(Number);
+        if (cols.length >= 3 && cols.slice(0, 3).every(Number.isFinite) && cols[0] > 0) {
+          f.push(cols[0]); m.push(cols[1]); p.push(cols[2]);
+        }
+      }
+      if (f.length < 2) {
+        log('[ERR] Reference CSV must contain at least 2 valid numeric rows: freq_Hz, mag_dB, phase_deg.');
+        return;
+      }
+      state.refModel = { freq_Hz: f, mag_dB: m, phase_deg: p, label: file.name };
+      dom.btnClearRef.disabled = false;
+      redraw();
+      log(`[OK] Loaded reference CSV (${f.length} pts): ${file.name}`);
+    };
+    reader.readAsText(file);
+  }
+
+  /* ==================== 10. Custom Preset Management & Event Wiring ==================== */
+  function applyCfgToUI(cfg) {
+    state.cfg = { ...DEFAULT_CFG, ...cfg };
+    dom.inpName.value     = state.cfg.presetName || 'custom_sweep';
+    dom.selMode.value     = state.cfg.measureType || 'plant';
+    dom.selLineSync.value = state.cfg.lineSyncMode || 'none';
+    dom.inpBaud.value     = state.cfg.baudRate;
+    dom.inpFs.value       = state.cfg.fs;
+    dom.inpFStart.value   = state.cfg.fStart;
+    dom.inpFStop.value    = state.cfg.fStop;
+    dom.inpPts.value      = state.cfg.ptsPerDec;
+    dom.inpAmp.value      = state.cfg.amp;
+    updateEstimate();
+  }
+
+  function refreshSavedSelect(selectedName = '') {
+    const names = Object.keys(state.userPresets).sort((a, b) => a.localeCompare(b));
+    dom.selSaved.innerHTML = '';
+    const optCustom = document.createElement('option');
+    optCustom.value = '';
+    optCustom.textContent = '(Custom / Unsaved)';
+    dom.selSaved.appendChild(optCustom);
+    for (const n of names) {
+      const opt = document.createElement('option');
+      opt.value = n;
+      opt.textContent = n;
+      dom.selSaved.appendChild(opt);
+    }
+    dom.selSaved.value = (selectedName && state.userPresets[selectedName]) ? selectedName : '';
+    dom.btnDelPreset.disabled = !dom.selSaved.value;
+  }
+
+  dom.selSaved.addEventListener('change', () => {
+    const key = dom.selSaved.value;
+    dom.btnDelPreset.disabled = !key;
+    if (key && state.userPresets[key]) {
+      applyCfgToUI(state.userPresets[key]);
+      log(`[PRESET] Loaded "${key}" (fs=${state.cfg.fs} Hz, [${state.cfg.fStart}, ${state.cfg.fStop}] Hz, Amp=${state.cfg.amp}).`);
+    }
+  });
+
+  dom.btnSavePreset.addEventListener('click', () => {
+    const name = dom.inpName.value.trim();
+    if (!name) {
+      log('[ERR] Please enter a preset Name before clicking Save.');
+      return;
+    }
+    let cfg;
+    try {
+      cfg = readCfgFromUI();
+      buildSweepPlan(cfg); // Validate parameters before saving
+    } catch (err) {
+      log(`[ERR] Cannot save invalid preset: ${err.message}`);
+      return;
+    }
+    const existed = !!state.userPresets[name];
+    state.userPresets[name] = {
+      presetName: name,
+      measureType: cfg.measureType,
+      lineSyncMode: cfg.lineSyncMode,
+      baudRate: cfg.baudRate,
+      fs: cfg.fs,
+      fStart: cfg.fStart,
+      fStop: cfg.fStop,
+      ptsPerDec: cfg.ptsPerDec,
+      amp: cfg.amp
+    };
+    if (storeUserPresets(state.userPresets)) {
+      refreshSavedSelect(name);
+      log(`[PRESET] ${existed ? 'Updated' : 'Saved'} custom preset "${name}".`);
+    }
+  });
+
+  dom.btnDelPreset.addEventListener('click', () => {
+    const key = dom.selSaved.value;
+    if (!key || !state.userPresets[key]) return;
+    delete state.userPresets[key];
+    if (storeUserPresets(state.userPresets)) {
+      refreshSavedSelect('');
+      log(`[PRESET] Deleted custom preset "${key}".`);
+    }
+  });
+
+  [dom.selMode, dom.selLineSync, dom.inpFs, dom.inpFStart, dom.inpFStop, dom.inpPts, dom.inpAmp]
+    .forEach(i => i.addEventListener('input', updateEstimate));
+
+  dom.btnConnect.addEventListener('click', connectSerial);
+  dom.btnDisconnect.addEventListener('click', disconnectSerial);
+  dom.btnTestConn.addEventListener('click', async () => {
+    log('[TX] P (Test Connect)');
+    const ok = await pingDsp();
+    if (ok) {
+      log('[RX] OK,SFRA (Connection OK)');
+      dom.connPill.textContent = 'Connection OK';
+      dom.connPill.className = 'pill ok';
+    } else {
+      log('[ERR] Test Connect failed (no reply). Check TX/RX wiring & POWER_CFG_SFRA_ENABLE.');
+      dom.connPill.textContent = 'No Reply';
+      dom.connPill.className = 'pill err';
+    }
+  });
+
+  dom.btnStart.addEventListener('click', runHardwareSweep);
+  dom.btnDemo.addEventListener('click', runOfflineDemo);
+  dom.btnStop.addEventListener('click', async () => {
+    state.stopRequested = true;
+    rejectAllWaiters('Stopped by user');
+    await sendStopCommand(false);
+  });
+
+  dom.btnSaveCsv.addEventListener('click', saveCsvManual);
+  dom.btnSavePng.addEventListener('click', savePngManual);
+  dom.btnLoadRef.addEventListener('click', () => { dom.fileRef.value = ''; dom.fileRef.click(); });
+  dom.fileRef.addEventListener('change', () => {
+    if (dom.fileRef.files && dom.fileRef.files[0]) importRefCsv(dom.fileRef.files[0]);
+  });
+  dom.btnClearRef.addEventListener('click', () => {
+    state.refModel = null;
+    dom.btnClearRef.disabled = true;
+    redraw();
+    log('[INFO] Cleared reference overlay.');
+  });
+  dom.btnClearLog.addEventListener('click', () => { dom.logBox.textContent = ''; });
+
+  // Help modal
+  const openHelp = () => dom.helpModal.classList.add('open');
+  const closeHelp = () => dom.helpModal.classList.remove('open');
+  dom.btnHelp.addEventListener('click', openHelp);
+  dom.btnCloseHelp.addEventListener('click', closeHelp);
+  dom.btnCloseHelpTop.addEventListener('click', closeHelp);
+  dom.helpModal.addEventListener('click', e => { if (e.target === dom.helpModal) closeHelp(); });
+
+  // Interactive hover crosshair on canvas
+  dom.canvas.addEventListener('mousemove', e => {
+    if (!state.lastRes || !state.lastRes.freq_Hz.length || !state.plotLayout) return;
+    const rect = dom.canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const { magBox, mapX } = state.plotLayout;
+    if (mx < magBox.x || mx > magBox.x + magBox.w) {
+      if (state.hoverIdx !== -1) { state.hoverIdx = -1; dom.hoverReadout.textContent = 'Hover plot to inspect point'; redraw(); }
+      return;
+    }
+    let best = 0, bestDist = Infinity;
+    for (let i = 0; i < state.lastRes.freq_Hz.length; i++) {
+      const d = Math.abs(mapX(state.lastRes.freq_Hz[i]) - mx);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    if (best !== state.hoverIdx) {
+      state.hoverIdx = best;
+      const r = state.lastRes;
+      dom.hoverReadout.textContent =
+        `f = ${r.freq_Hz[best].toFixed(2)} Hz | Mag = ${r.mag_dB[best].toFixed(2)} dB | Phase = ${r.phase_deg[best].toFixed(2)} deg | X_amp = ${r.X_amp[best].toPrecision(4)}`;
+      redraw();
+    }
+  });
+  dom.canvas.addEventListener('mouseleave', () => {
+    if (state.hoverIdx !== -1) {
+      state.hoverIdx = -1;
+      dom.hoverReadout.textContent = 'Hover plot to inspect point';
+      redraw();
+    }
+  });
+
+  window.addEventListener('resize', redraw);
+  window.addEventListener('beforeunload', () => { sendStopCommand(true); });
+
+  function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+  /* ==================== 11. Initialize ==================== */
+  checkSerialSupport();
+  refreshSavedSelect('');
+  applyCfgToUI(DEFAULT_CFG);
+  redraw();
+  log('[READY] Enter Name & parameters (Save optional), Connect serial or click Offline Demo.');
+})();
+</script>
+</body>
+</html>

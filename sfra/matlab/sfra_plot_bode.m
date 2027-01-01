@@ -147,7 +147,8 @@ function on_save_data(res, cfg)
 % 手动弹出保存对话框导出 .mat 或 .csv（选 .mat 时同时保存同名 .csv 便于查阅）。
     defaultDir = get_default_results_dir();
     stamp = datestr(now, 'yyyymmdd_HHMMSS');
-    defaultName = fullfile(defaultDir, sprintf('sfra_%s_%s.mat', char(cfg.presetName), stamp));
+    tag = sfra_presets('sanitize_tag', cfg.presetName);
+    defaultName = fullfile(defaultDir, sprintf('sfra_%s_%s.mat', tag, stamp));
 
     [fileName, pathName, filterIdx] = uiputfile( ...
         {'*.mat', 'MAT + CSV Data (*.mat, *.csv)'; ...
@@ -182,7 +183,8 @@ function on_save_png(fig, cfg, btnHandles)
 % 手动弹出保存对话框导出 200 DPI PNG，导出期间临时隐藏图窗按钮。
     defaultDir = get_default_results_dir();
     stamp = datestr(now, 'yyyymmdd_HHMMSS');
-    defaultName = fullfile(defaultDir, sprintf('sfra_%s_%s.png', char(cfg.presetName), stamp));
+    tag = sfra_presets('sanitize_tag', cfg.presetName);
+    defaultName = fullfile(defaultDir, sprintf('sfra_%s_%s.png', tag, stamp));
 
     [fileName, pathName] = uiputfile({'*.png', 'PNG Image (*.png)'}, 'Save Bode Figure', defaultName);
     if isequal(fileName, 0)
@@ -207,7 +209,7 @@ function set_visible_safe(handles, state)
 end
 
 function resultsDir = get_default_results_dir()
-% 获取并按需创建默认结果保存目录 matlab/sfra/results/。
+% 获取并按需创建默认结果保存目录 sfra/matlab/results/。
     scriptDir  = fileparts(mfilename('fullpath'));
     resultsDir = fullfile(scriptDir, 'results');
     if ~exist(resultsDir, 'dir')

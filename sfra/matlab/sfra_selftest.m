@@ -15,8 +15,19 @@ fprintf('Running Offline SFRA Self-Test (Simulating F28335 single)\n');
 fprintf('============================================================\n');
 
 %% -------------------- Test 1: 50 kHz 离散一阶低通自环 --------------------
-cfg1 = sfra_presets('self_lpf');
-cfg1.ptsPerDec = 12;
+cfg1 = sfra_presets('default');
+cfg1.presetName   = 'self_lpf';
+cfg1.titleEn      = 'Self-Test First-Order LPF (fs = 50 kHz)';
+cfg1.measureType  = 'plant';
+cfg1.fs           = 50000;
+cfg1.fStart       = 10;
+cfg1.fStop        = 10000;
+cfg1.ptsPerDec    = 12;
+cfg1.amp          = 0.5;
+cfg1.settleCycles = 10;
+cfg1.measCycles   = 20;
+cfg1.minMeasSec   = 0.06;
+cfg1.maxMeasSec   = 1.00;
 plan1 = sfra_plan_freqs(cfg1);
 
 aLpf = 0.0609;  % y[n] = (1 - a)*y[n-1] + a*x[n], fc ~ 500 Hz @ 50 kHz
@@ -41,14 +52,19 @@ ref1 = struct('freq_Hz', plan1.freq_Hz, 'mag_dB', magTrue1, 'phase_deg', phTrue1
 sfra_plot_bode(res1, cfg1, ref1);
 
 %% -------------------- Test 2: 50 Hz 311 V 强基波干扰正交抑制 --------------------
-cfg2 = sfra_presets('inv_tv');
-cfg2.fStart = 25;
-cfg2.fStop  = 2500;
-cfg2.ptsPerDec = 10;
-cfg2.amp = 5.0;
-cfg2.measureType = 'plant';
+cfg2 = sfra_presets('default');
+cfg2.presetName    = 'self_50hz_reject';
+cfg2.fs            = 50000;
+cfg2.fStart        = 25;
+cfg2.fStop         = 2500;
+cfg2.ptsPerDec     = 10;
+cfg2.amp           = 5.0;
+cfg2.minMeasSec    = 0.10;
+cfg2.maxMeasSec    = 1.60;
+cfg2.measureType   = 'plant';
 cfg2.phaseWrapMode = 'pm180';
-cfg2.titleEn = 'Self-Test 50 Hz 311V Fundamental Rejection (20 ms Aligned)';
+cfg2 = sfra_presets('apply_line_sync', cfg2, 'align50');
+cfg2.titleEn       = 'Self-Test 50 Hz 311V Fundamental Rejection (20 ms Aligned)';
 plan2 = sfra_plan_freqs(cfg2);
 
 % 被测对象为已知一阶低通，但反馈端额外叠加 311.127 V / 50 Hz 强基波 + 15 V / 150 Hz 谐波
@@ -69,12 +85,23 @@ assert(errMag2 < 0.20, 'Test 2 failed: magnitude error %.4f dB >= 0.20 dB', errM
 assert(errPh2  < 1.00, 'Test 2 failed: phase error %.4f deg >= 1.00 deg', errPh2);
 
 %% -------------------- Test 3: 含 RHPZ 开环增益裕度提取校验 --------------------
-cfg3 = sfra_presets('boost_tv75');
-cfg3.fStart = 5;
-cfg3.fStop  = 1200;
-cfg3.ptsPerDec = 18;
-cfg3.amp = 1.0;
-cfg3.titleEn = 'Self-Test Open-Loop Gain with RHPZ (fs = 5 kHz)';
+cfg3 = sfra_presets('default');
+cfg3.presetName    = 'self_rhpz';
+cfg3.measureType   = 'open_loop';
+cfg3.phaseWrapMode = 'neg360';
+cfg3.fs            = 5000;
+cfg3.fStart        = 5;
+cfg3.fStop         = 1200;
+cfg3.ptsPerDec     = 18;
+cfg3.amp           = 1.0;
+cfg3.settleCycles  = 5;
+cfg3.minSettleSec  = 0.05;
+cfg3.maxSettleSec  = 0.80;
+cfg3.measCycles    = 10;
+cfg3.minMeasSec    = 0.10;
+cfg3.maxMeasSec    = 2.00;
+cfg3 = sfra_presets('apply_line_sync', cfg3, 'avoid100');
+cfg3.titleEn       = 'Self-Test Open-Loop Gain with RHPZ (fs = 5 kHz)';
 plan3 = sfra_plan_freqs(cfg3);
 
 % 解析连续模型 T(s) = w_i * (1 - s/w_z) / (s * (1 + s/w_p))

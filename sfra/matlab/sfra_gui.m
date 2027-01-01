@@ -1,21 +1,26 @@
 function sfra_gui(exitOnClose)
-% SFRA_GUI F28335 SFRA 轻量上位机图形界面（纯基础 MATLAB，零工具箱依赖，纯手动保存）。
+% SFRA_GUI F28335 SFRA 轻量上位机图形界面（纯基础 MATLAB，零工具箱依赖，自由命名与纯手动保存）。
 %
 % 命令行直接启动方式（不打开 MATLAB 桌面）:
-%   1) 运行同目录脚本: .\matlab\sfra\launch_sfra_gui.bat
-%   2) 或在终端执行:   matlab -nosplash -nodesktop -minimize -r "cd('matlab/sfra'); sfra_gui(true)"
+%   1) 双击或运行: .\sfra\matlab\launch_sfra_gui.bat
+%   2) 或终端执行: matlab -nosplash -nodesktop -minimize -r "cd('sfra/matlab'); sfra_gui(true)"
 %
 % 参数:
 %   exitOnClose - 可选逻辑值（默认 false）。设为 true 时，关闭上位机窗口将自动退出后台 MATLAB。
 %
 % 特点:
-%   - 不自动保存任何数据或图片；仅在点击 "Save Data" 或 "Save PNG" 按钮后弹出保存对话框；
-%   - 关闭窗口或点击 "Stop (S)" 时自动向 DSP 发送 "S\n" 停止正弦注入并释放串口；
-%   - 内置 "Offline Demo" 按钮，无需连接硬件即可体验实时扫频与手动保存流程。
+%   - Test Connect 按钮用于直观测试串口握手（发送 "P\n" 核对 "OK,SFRA"）；
+%   - 无硬编码多套预设：可自由输入 Name 和参数不保存直接扫频，也可点击 Save 存入 user_presets.json；
+%   - 不自动保存任何数据或图片；仅在点击 "Save Data" 或 "Save PNG" 按钮后弹出保存对话框。
 
     if nargin < 1 || isempty(exitOnClose)
         exitOnClose = false;
     end
+
+    modeKeys     = {'plant', 'open_loop', 'closed_loop'};
+    modeLabels   = {'plant (G_id / G_vi)', 'open_loop (T: fc/PM/GM)', 'closed_loop (T_cl)'};
+    lineSyncKeys = {'none', 'avoid100', 'align50'};
+    lineSyncLbls = {'None', 'Avoid 100 Hz', 'Align 50 Hz (20 ms)'};
 
     % 共享应用状态
     app = struct();
@@ -23,19 +28,17 @@ function sfra_gui(exitOnClose)
     app.sp            = [];
     app.running       = false;
     app.stopRequested = false;
-    app.cfg           = sfra_presets('self_lpf');
+    app.cfg           = sfra_presets('default');
     app.lastCfg       = [];
     app.lastPlan      = [];
     app.lastRaw       = [];
     app.lastRes       = [];
     app.helpFig       = [];
 
-    presetKeys = {'self_lpf', 'boost_gid', 'boost_ti', 'boost_tv75', 'inv_ti', 'inv_tv'};
-
-    % ==================== 创建主窗口（居中 1180 x 720） ====================
+    % ==================== 创建主窗口（居中 1200 x 750） ====================
     scr = get(0, 'ScreenSize');
-    winW = 1180;
-    winH = 720;
+    winW = 1200;
+    winH = 750;
     winX = max(40, round((scr(3) - winW) / 2));
     winY = max(40, round((scr(4) - winH) / 2));
 
@@ -49,141 +52,173 @@ function sfra_gui(exitOnClose)
     leftPanel = uipanel(fig, 'Title', 'SFRA Control Panel', ...
         'FontSize', 10, 'FontWeight', 'bold', ...
         'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.012, 0.02, 0.255, 0.96]);
+        'Units', 'normalized', 'Position', [0.012, 0.02, 0.265, 0.96]);
 
     % --- 1. 串口连接区 ---
     pSerial = uipanel(leftPanel, 'Title', '1. Serial (SCI-A)', ...
         'FontWeight', 'bold', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.80, 0.92, 0.18]);
+        'Units', 'normalized', 'Position', [0.04, 0.825, 0.92, 0.16]);
 
     uicontrol(pSerial, 'Style', 'text', 'String', 'Port:', ...
         'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.65, 0.24, 0.22]);
+        'Units', 'normalized', 'Position', [0.03, 0.65, 0.18, 0.22]);
     hPort = uicontrol(pSerial, 'Style', 'popupmenu', 'String', {'COM3'}, ...
         'BackgroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.28, 0.66, 0.42, 0.24]);
+        'Units', 'normalized', 'Position', [0.22, 0.66, 0.40, 0.24]);
     hBtnRefresh = uicontrol(pSerial, 'Style', 'pushbutton', 'String', 'Refresh', ...
-        'Units', 'normalized', 'Position', [0.73, 0.65, 0.23, 0.25], ...
+        'Units', 'normalized', 'Position', [0.64, 0.65, 0.33, 0.25], ...
         'Callback', @on_refresh_ports);
 
     uicontrol(pSerial, 'Style', 'text', 'String', 'Baud:', ...
         'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.34, 0.24, 0.22]);
+        'Units', 'normalized', 'Position', [0.03, 0.34, 0.18, 0.22]);
     hBaud = uicontrol(pSerial, 'Style', 'edit', 'String', '115200', ...
         'BackgroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.28, 0.35, 0.42, 0.24]);
-    hBtnPing = uicontrol(pSerial, 'Style', 'pushbutton', 'String', 'Ping', ...
-        'Units', 'normalized', 'Position', [0.73, 0.34, 0.23, 0.25], ...
-        'Callback', @on_ping_dsp);
+        'Units', 'normalized', 'Position', [0.22, 0.35, 0.40, 0.24]);
+    hBtnTestConn = uicontrol(pSerial, 'Style', 'pushbutton', 'String', 'Test Connect', ...
+        'Units', 'normalized', 'Position', [0.64, 0.34, 0.33, 0.25], ...
+        'Callback', @on_test_connect);
 
     hConnLabel = uicontrol(pSerial, 'Style', 'text', 'String', 'Link: Idle', ...
         'HorizontalAlignment', 'left', 'ForegroundColor', [0.3, 0.3, 0.3], ...
         'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.05, 0.92, 0.22]);
+        'Units', 'normalized', 'Position', [0.03, 0.05, 0.94, 0.22]);
 
-    % --- 2. 扫频参数区 ---
+    % --- 2. 扫频参数与自定义预设区 ---
     pCfg = uipanel(leftPanel, 'Title', '2. Sweep Parameters', ...
         'FontWeight', 'bold', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.47, 0.92, 0.31]);
+        'Units', 'normalized', 'Position', [0.04, 0.415, 0.92, 0.40]);
 
-    uicontrol(pCfg, 'Style', 'text', 'String', 'Preset:', ...
+    yPos = [0.88, 0.77, 0.66, 0.55, 0.44, 0.33, 0.22, 0.11, 0.01];
+    rowH = 0.095;
+
+    uicontrol(pCfg, 'Style', 'text', 'String', 'Saved:', ...
         'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.82, 0.34, 0.13]);
-    hPreset = uicontrol(pCfg, 'Style', 'popupmenu', 'String', presetKeys, ...
+        'Units', 'normalized', 'Position', [0.03, yPos(1), 0.27, rowH]);
+    hSaved = uicontrol(pCfg, 'Style', 'popupmenu', 'String', {'(Custom / Unsaved)'}, ...
         'BackgroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.40, 0.83, 0.56, 0.13], ...
-        'Callback', @on_preset_changed);
+        'Units', 'normalized', 'Position', [0.31, yPos(1) + 0.005, 0.45, rowH], ...
+        'Callback', @on_saved_selected);
+    hBtnDelPreset = uicontrol(pCfg, 'Style', 'pushbutton', 'String', 'Del', ...
+        'Enable', 'off', ...
+        'Units', 'normalized', 'Position', [0.78, yPos(1), 0.19, rowH], ...
+        'Callback', @on_delete_preset);
+
+    uicontrol(pCfg, 'Style', 'text', 'String', 'Name:', ...
+        'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
+        'Units', 'normalized', 'Position', [0.03, yPos(2), 0.27, rowH]);
+    hName = uicontrol(pCfg, 'Style', 'edit', 'String', 'custom_sweep', ...
+        'HorizontalAlignment', 'left', 'BackgroundColor', 'w', ...
+        'Units', 'normalized', 'Position', [0.31, yPos(2) + 0.005, 0.45, rowH]);
+    hBtnSavePreset = uicontrol(pCfg, 'Style', 'pushbutton', 'String', 'Save', ...
+        'Units', 'normalized', 'Position', [0.78, yPos(2), 0.19, rowH], ...
+        'Callback', @on_save_preset);
+
+    uicontrol(pCfg, 'Style', 'text', 'String', 'Mode:', ...
+        'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
+        'Units', 'normalized', 'Position', [0.03, yPos(3), 0.27, rowH]);
+    hMode = uicontrol(pCfg, 'Style', 'popupmenu', 'String', modeLabels, ...
+        'BackgroundColor', 'w', ...
+        'Units', 'normalized', 'Position', [0.31, yPos(3) + 0.005, 0.66, rowH]);
+
+    uicontrol(pCfg, 'Style', 'text', 'String', 'Line Sync:', ...
+        'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
+        'Units', 'normalized', 'Position', [0.03, yPos(4), 0.27, rowH]);
+    hLineSync = uicontrol(pCfg, 'Style', 'popupmenu', 'String', lineSyncLbls, ...
+        'BackgroundColor', 'w', ...
+        'Units', 'normalized', 'Position', [0.31, yPos(4) + 0.005, 0.66, rowH]);
 
     uicontrol(pCfg, 'Style', 'text', 'String', 'fs (Hz):', ...
         'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.66, 0.34, 0.13]);
+        'Units', 'normalized', 'Position', [0.03, yPos(5), 0.27, rowH]);
     hFs = uicontrol(pCfg, 'Style', 'edit', 'BackgroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.40, 0.67, 0.56, 0.13]);
+        'Units', 'normalized', 'Position', [0.31, yPos(5) + 0.005, 0.66, rowH]);
 
     uicontrol(pCfg, 'Style', 'text', 'String', 'fStart (Hz):', ...
         'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.50, 0.34, 0.13]);
+        'Units', 'normalized', 'Position', [0.03, yPos(6), 0.27, rowH]);
     hFStart = uicontrol(pCfg, 'Style', 'edit', 'BackgroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.40, 0.51, 0.56, 0.13]);
+        'Units', 'normalized', 'Position', [0.31, yPos(6) + 0.005, 0.66, rowH]);
 
     uicontrol(pCfg, 'Style', 'text', 'String', 'fStop (Hz):', ...
         'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.34, 0.34, 0.13]);
+        'Units', 'normalized', 'Position', [0.03, yPos(7), 0.27, rowH]);
     hFStop = uicontrol(pCfg, 'Style', 'edit', 'BackgroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.40, 0.35, 0.56, 0.13]);
+        'Units', 'normalized', 'Position', [0.31, yPos(7) + 0.005, 0.66, rowH]);
 
     uicontrol(pCfg, 'Style', 'text', 'String', 'Pts / Dec:', ...
         'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.18, 0.34, 0.13]);
+        'Units', 'normalized', 'Position', [0.03, yPos(8), 0.27, rowH]);
     hPts = uicontrol(pCfg, 'Style', 'edit', 'BackgroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.40, 0.19, 0.56, 0.13]);
+        'Units', 'normalized', 'Position', [0.31, yPos(8) + 0.005, 0.66, rowH]);
 
     uicontrol(pCfg, 'Style', 'text', 'String', 'Amp:', ...
         'HorizontalAlignment', 'left', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.02, 0.34, 0.13]);
+        'Units', 'normalized', 'Position', [0.03, yPos(9), 0.27, rowH]);
     hAmp = uicontrol(pCfg, 'Style', 'edit', 'BackgroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.40, 0.03, 0.56, 0.13]);
+        'Units', 'normalized', 'Position', [0.31, yPos(9) + 0.005, 0.66, rowH]);
 
     % --- 3. 启停控制区 ---
     pRun = uipanel(leftPanel, 'Title', '3. Run Control', ...
         'FontWeight', 'bold', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.30, 0.92, 0.15]);
+        'Units', 'normalized', 'Position', [0.04, 0.265, 0.92, 0.14]);
 
     hBtnStart = uicontrol(pRun, 'Style', 'pushbutton', 'String', 'Start Sweep', ...
         'FontWeight', 'bold', 'BackgroundColor', [0.16, 0.55, 0.30], 'ForegroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.04, 0.52, 0.44, 0.38], ...
+        'Units', 'normalized', 'Position', [0.04, 0.52, 0.44, 0.39], ...
         'Callback', @on_start_sweep);
     hBtnStop = uicontrol(pRun, 'Style', 'pushbutton', 'String', 'Stop (S)', ...
         'FontWeight', 'bold', 'BackgroundColor', [0.78, 0.18, 0.18], 'ForegroundColor', 'w', ...
-        'Units', 'normalized', 'Position', [0.52, 0.52, 0.44, 0.38], ...
+        'Units', 'normalized', 'Position', [0.52, 0.52, 0.44, 0.39], ...
         'Callback', @on_stop_sweep);
     hBtnDemo = uicontrol(pRun, 'Style', 'pushbutton', 'String', 'Offline Demo', ...
-        'Units', 'normalized', 'Position', [0.04, 0.08, 0.56, 0.34], ...
+        'Units', 'normalized', 'Position', [0.04, 0.08, 0.56, 0.35], ...
         'Callback', @on_offline_demo);
     uicontrol(pRun, 'Style', 'pushbutton', 'String', 'Help (?)', ...
         'FontWeight', 'bold', ...
-        'Units', 'normalized', 'Position', [0.64, 0.08, 0.32, 0.34], ...
+        'Units', 'normalized', 'Position', [0.64, 0.08, 0.32, 0.35], ...
         'Callback', @on_show_help);
 
     % --- 4. 手动保存区（绝不自动写盘） ---
     pSave = uipanel(leftPanel, 'Title', '4. Manual Save (No Auto-Save)', ...
         'FontWeight', 'bold', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.17, 0.92, 0.11]);
+        'Units', 'normalized', 'Position', [0.04, 0.155, 0.92, 0.10]);
 
     hBtnSaveData = uicontrol(pSave, 'Style', 'pushbutton', 'String', 'Save Data (.mat/.csv)', ...
         'Enable', 'off', ...
-        'Units', 'normalized', 'Position', [0.04, 0.16, 0.45, 0.68], ...
+        'Units', 'normalized', 'Position', [0.04, 0.15, 0.45, 0.70], ...
         'Callback', @on_save_data);
     hBtnSavePng = uicontrol(pSave, 'Style', 'pushbutton', 'String', 'Save PNG', ...
         'Enable', 'off', ...
-        'Units', 'normalized', 'Position', [0.51, 0.16, 0.45, 0.68], ...
+        'Units', 'normalized', 'Position', [0.51, 0.15, 0.45, 0.70], ...
         'Callback', @on_save_png);
 
     % --- 5. 状态与裕度摘要区 ---
     pStat = uipanel(leftPanel, 'Title', '5. Status & Margins', ...
         'FontWeight', 'bold', 'BackgroundColor', [0.97, 0.97, 0.98], ...
-        'Units', 'normalized', 'Position', [0.04, 0.015, 0.92, 0.14]);
+        'Units', 'normalized', 'Position', [0.04, 0.015, 0.92, 0.13]);
 
     hStatusBox = uicontrol(pStat, 'Style', 'edit', 'Max', 10, 'Min', 0, ...
         'Enable', 'inactive', 'HorizontalAlignment', 'left', ...
         'FontName', 'Consolas', 'FontSize', 8.5, 'BackgroundColor', 'w', ...
-        'String', {'Ready. Select preset and click Ping or Start Sweep.'}, ...
+        'String', {'Ready. Edit Name/params (Save optional), click Test Connect or Start Sweep.'}, ...
         'Units', 'normalized', 'Position', [0.03, 0.06, 0.94, 0.88]);
 
     % ==================== 右侧双子图 Bode 区域 ====================
-    axMag = axes('Parent', fig, 'Units', 'normalized', 'Position', [0.33, 0.54, 0.64, 0.39]);
+    axMag = axes('Parent', fig, 'Units', 'normalized', 'Position', [0.335, 0.54, 0.635, 0.39]);
     grid(axMag, 'on'); set(axMag, 'XScale', 'log', 'XMinorGrid', 'on', 'YMinorGrid', 'on', 'Box', 'on');
     ylabel(axMag, 'Magnitude (dB)', 'FontWeight', 'bold');
     title(axMag, 'SFRA Bode Plot (Idle)', 'Interpreter', 'none', 'FontWeight', 'bold');
 
-    axPh = axes('Parent', fig, 'Units', 'normalized', 'Position', [0.33, 0.09, 0.64, 0.39]);
+    axPh = axes('Parent', fig, 'Units', 'normalized', 'Position', [0.335, 0.09, 0.635, 0.39]);
     grid(axPh, 'on'); set(axPh, 'XScale', 'log', 'XMinorGrid', 'on', 'YMinorGrid', 'on', 'Box', 'on');
     xlabel(axPh, 'Frequency (Hz)', 'FontWeight', 'bold');
     ylabel(axPh, 'Phase (deg)', 'FontWeight', 'bold');
     linkaxes([axMag, axPh], 'x');
 
-    % 初始化串口下拉框与默认预设显示
+    % 初始化串口下拉框、自定义预设列表与默认起步参数
     on_refresh_ports();
+    refresh_saved_dropdown('');
     apply_cfg_to_ui(app.cfg);
 
     % ==================== 内部回调函数 ====================
@@ -199,16 +234,83 @@ function sfra_gui(exitOnClose)
         set(hPort, 'String', ports, 'Value', 1);
     end
 
-    function on_preset_changed(~, ~)
-        idx = get(hPreset, 'Value');
-        app.cfg = sfra_presets(presetKeys{idx});
-        apply_cfg_to_ui(app.cfg);
-        set_status({sprintf('Loaded preset: %s (%s)', app.cfg.presetName, app.cfg.measureType), ...
-                    sprintf('fs = %.0f Hz, Range = [%.1f, %.1f] Hz, Amp = %.4g', ...
-                    app.cfg.fs, app.cfg.fStart, app.cfg.fStop, app.cfg.amp)});
+    function refresh_saved_dropdown(selectName)
+        names = sfra_presets('list');
+        items = [{'(Custom / Unsaved)'}; names(:)];
+        val = 1;
+        if ~isempty(selectName)
+            idx = find(strcmp(names, selectName), 1);
+            if ~isempty(idx)
+                val = idx + 1;
+            end
+        end
+        set(hSaved, 'String', items, 'Value', val);
+        if val > 1
+            set(hBtnDelPreset, 'Enable', 'on');
+        else
+            set(hBtnDelPreset, 'Enable', 'off');
+        end
     end
 
-    function on_ping_dsp(~, ~)
+    function on_saved_selected(~, ~)
+        val = get(hSaved, 'Value');
+        if val <= 1
+            set(hBtnDelPreset, 'Enable', 'off');
+            return;
+        end
+        items = get(hSaved, 'String');
+        name = items{val};
+        set(hBtnDelPreset, 'Enable', 'on');
+        try
+            app.cfg = sfra_presets(name);
+            apply_cfg_to_ui(app.cfg);
+            set_status({sprintf('Loaded custom preset: "%s" (%s)', app.cfg.presetName, app.cfg.measureType), ...
+                        sprintf('fs = %.0f Hz, Range = [%.1f, %.1f] Hz, Amp = %.4g', ...
+                        app.cfg.fs, app.cfg.fStart, app.cfg.fStop, app.cfg.amp)});
+        catch ME
+            set_status({['Load preset failed: ' ME.message]});
+        end
+    end
+
+    function on_save_preset(~, ~)
+        if app.running
+            return;
+        end
+        [okCfg, cfg, errMsg] = read_cfg_from_ui();
+        if ~okCfg
+            set_status({['Cannot save invalid preset: ' errMsg]});
+            return;
+        end
+        try
+            sfra_plan_freqs(cfg);
+            existed = sfra_presets('save', cfg.presetName, cfg);
+            refresh_saved_dropdown(cfg.presetName);
+            if existed
+                set_status({sprintf('Updated custom preset "%s" in user_presets.json.', cfg.presetName)});
+            else
+                set_status({sprintf('Saved custom preset "%s" to user_presets.json.', cfg.presetName)});
+            end
+        catch ME
+            set_status({['Save preset error: ' ME.message]});
+        end
+    end
+
+    function on_delete_preset(~, ~)
+        if app.running
+            return;
+        end
+        val = get(hSaved, 'Value');
+        if val <= 1
+            return;
+        end
+        items = get(hSaved, 'String');
+        name = items{val};
+        sfra_presets('delete', name);
+        refresh_saved_dropdown('');
+        set_status({sprintf('Deleted custom preset "%s".', name)});
+    end
+
+    function on_test_connect(~, ~)
         if app.running
             return;
         end
@@ -223,7 +325,7 @@ function sfra_gui(exitOnClose)
             return;
         end
 
-        set(hConnLabel, 'String', ['Link: Pinging ' portName '...'], 'ForegroundColor', [0.2, 0.2, 0.7]);
+        set(hConnLabel, 'String', ['Link: Testing ' portName '...'], 'ForegroundColor', [0.2, 0.2, 0.7]);
         drawnow;
         spTmp = [];
         try
@@ -231,13 +333,13 @@ function sfra_gui(exitOnClose)
             ok = sfra_comm('ping', spTmp);
             sfra_comm('close', spTmp);
             if ok
-                set(hConnLabel, 'String', ['Link: Connected (' portName ' OK,SFRA)'], ...
+                set(hConnLabel, 'String', ['Link: Connection OK (' portName ')'], ...
                     'ForegroundColor', [0.1, 0.55, 0.2]);
-                set_status({['Ping OK on ' portName ' -> DSP replied OK,SFRA.']});
+                set_status({['Test Connect OK on ' portName ' -> DSP replied OK,SFRA.']});
             else
-                set(hConnLabel, 'String', ['Link: No response on ' portName], ...
+                set(hConnLabel, 'String', ['Link: No reply on ' portName], ...
                     'ForegroundColor', [0.8, 0.1, 0.1]);
-                set_status({['Ping failed on ' portName '. Check GPIO35/36 & SFRA_ENABLE.']});
+                set_status({['Test Connect failed on ' portName '. Check GPIO35/36 & POWER_CFG_SFRA_ENABLE.']});
             end
         catch ME
             sfra_comm('close', spTmp);
@@ -279,13 +381,13 @@ function sfra_gui(exitOnClose)
         [hLiveMag, hLivePh] = reset_live_axes(plan, cfg);
 
         try
-            set_status({sprintf('Opening %s @ %d bps...', portName, cfg.baudRate)});
+            set_status({sprintf('Opening %s @ %d bps & testing connection...', portName, cfg.baudRate)});
             drawnow;
             app.sp = sfra_comm('open', portName, cfg.baudRate);
             cleanupSp = onCleanup(@() close_active_serial()); %#ok<NASGU>
 
             if ~sfra_comm('ping', app.sp)
-                error('sfra_gui:PingFailed', 'No "OK,SFRA" response from DSP.');
+                error('sfra_gui:ConnectFailed', 'No "OK,SFRA" response from DSP.');
             end
             set(hConnLabel, 'String', ['Link: Sweeping on ' portName], 'ForegroundColor', [0.1, 0.55, 0.2]);
 
@@ -353,7 +455,7 @@ function sfra_gui(exitOnClose)
     end
 
     function on_offline_demo(~, ~)
-        % 无需硬件，按当前参数用单精度 F28335 旋转内核实时演示一阶低通扫频与手动保存
+        % 无需硬件，按当前参数用单精度 F28335 旋转内核实时演示（open_loop 演示 RHPZ，其余演示 LPF）
         if app.running
             return;
         end
@@ -379,17 +481,31 @@ function sfra_gui(exitOnClose)
                      'retries', zeros(nPts, 1));
         [hLiveMag, hLivePh] = reset_live_axes(plan, cfg);
 
-        % 按当前采样率构造 fc = 0.01*fs 的离散一阶低通（50 kHz 下 fc ~ 500 Hz）
-        aLpf = 1 - exp(-2 * pi * 0.01);
+        isOl = strcmpi(cfg.measureType, 'open_loop');
+        if isOl
+            wi = 2 * pi * (0.024 * cfg.fs);
+            wp = 2 * pi * (0.090 * cfg.fs);
+            wz = 2 * pi * (0.180 * cfg.fs);
+            [bT, aT] = build_tustin_rhpz_demo(wi, wp, wz, 1 / cfg.fs);
+            stepFn = @(x, st) step_iir2_demo(x, st, bT, aT);
+            initSt = zeros(4, 1);
+            demoTitle = sprintf('%s [Offline Demo RHPZ, fs = %.0f Hz]', cfg.presetName, cfg.fs);
+        else
+            aLpf = 1 - exp(-2 * pi * 0.01);
+            stepFn = @(x, st) step_lpf_demo(x, st, aLpf);
+            initSt = 0.0;
+            demoTitle = sprintf('%s [Offline Demo LPF fc = %.1f Hz, fs = %.0f Hz]', ...
+                cfg.presetName, 0.01 * cfg.fs, cfg.fs);
+        end
+
         tStart = tic;
         nDone = 0;
-
         for k = 1:nPts
             if app.stopRequested || ~isvalid(fig)
                 break;
             end
-            [xi, xq, yi, yq] = sim_single_point_lpf( ...
-                plan.k1(k), plan.k2(k), plan.amp(k), plan.settleN(k), plan.measN(k), aLpf);
+            [xi, xq, yi, yq] = sim_single_point( ...
+                plan.k1(k), plan.k2(k), plan.amp(k), plan.settleN(k), plan.measN(k), stepFn, initSt);
             raw.XI(k) = xi; raw.XQ(k) = xq; raw.YI(k) = yi; raw.YQ(k) = yq;
             nDone = k;
 
@@ -400,16 +516,23 @@ function sfra_gui(exitOnClose)
         if nDone >= 2 && isvalid(fig)
             [subPlan, subRaw] = slice_completed(plan, raw, nDone);
             demoCfg = cfg;
-            demoCfg.titleEn = sprintf('Offline Demo LPF (fc = %.1f Hz, fs = %.0f Hz)', 0.01 * cfg.fs, cfg.fs);
-            demoCfg.measureType = 'plant';
+            demoCfg.titleEn = demoTitle;
             res = sfra_postprocess(subPlan, subRaw, demoCfg);
 
             zInv = exp(-1i * 2 * pi * subPlan.freq_Hz / cfg.fs);
-            Htrue = aLpf ./ (1 - (1 - aLpf) * zInv);
+            if isOl
+                Htrue = (bT(1) + bT(2)*zInv + bT(3)*(zInv.^2)) ./ (1 + aT(2)*zInv + aT(3)*(zInv.^2));
+                phRef = unwrap(angle(Htrue)) * (180 / pi);
+                while phRef(1) > 0, phRef = phRef - 360; end
+                refLbl = 'Analytical RHPZ Model';
+            else
+                Htrue = aLpf ./ (1 - (1 - aLpf) * zInv);
+                phRef = unwrap(angle(Htrue)) * (180 / pi);
+                refLbl = 'Analytical LPF';
+            end
             refModel = struct('freq_Hz', subPlan.freq_Hz, ...
                 'mag_dB', 20 * log10(abs(Htrue)), ...
-                'phase_deg', unwrap(angle(Htrue)) * (180 / pi), ...
-                'label', 'Analytical LPF');
+                'phase_deg', phRef, 'label', refLbl);
 
             app.lastCfg  = demoCfg;
             app.lastPlan = subPlan;
@@ -433,7 +556,8 @@ function sfra_gui(exitOnClose)
         end
         resultsDir = ensure_results_dir();
         stamp = datestr(now, 'yyyymmdd_HHMMSS');
-        defaultName = fullfile(resultsDir, sprintf('sfra_%s_%s.mat', char(app.lastCfg.presetName), stamp));
+        tag = sfra_presets('sanitize_tag', app.lastCfg.presetName);
+        defaultName = fullfile(resultsDir, sprintf('sfra_%s_%s.mat', tag, stamp));
 
         [fileName, pathName, filterIdx] = uiputfile( ...
             {'*.mat', 'MAT + CSV Data (*.mat, *.csv)'; ...
@@ -473,7 +597,8 @@ function sfra_gui(exitOnClose)
         end
         resultsDir = ensure_results_dir();
         stamp = datestr(now, 'yyyymmdd_HHMMSS');
-        defaultName = fullfile(resultsDir, sprintf('sfra_%s_%s.png', char(app.lastCfg.presetName), stamp));
+        tag = sfra_presets('sanitize_tag', app.lastCfg.presetName);
+        defaultName = fullfile(resultsDir, sprintf('sfra_%s_%s.png', tag, stamp));
 
         [fileName, pathName] = uiputfile({'*.png', 'PNG Image (*.png)'}, 'Save Clean Bode Figure', defaultName);
         if isequal(fileName, 0)
@@ -481,7 +606,6 @@ function sfra_gui(exitOnClose)
         end
 
         pngPath = fullfile(pathName, fileName);
-        % 借用隐藏独立图窗导出纯净 Bode 图（不含左侧控制面板与按钮）
         opts = struct('showSaveButtons', false, 'visible', 'off');
         figExp = sfra_plot_bode(app.lastRes, app.lastCfg, [], opts);
         cleanupExp = onCleanup(@() delete_if_valid(figExp)); %#ok<NASGU>
@@ -497,7 +621,7 @@ function sfra_gui(exitOnClose)
             return;
         end
 
-        hw = 720; hh = 620;
+        hw = 740; hh = 640;
         hx = max(60, round((scr(3) - hw) / 2));
         hy = max(60, round((scr(4) - hh) / 2));
 
@@ -508,52 +632,45 @@ function sfra_gui(exitOnClose)
 
         helpLines = { ...
             '================ 1. Serial (SCI-A) 串口连接区 ================'; ...
-            '• Port     : 选择连接 F28335 SCI-A（GPIO35 TX / GPIO36 RX）的 COM 口。'; ...
-            '             高压实测务必使用电气隔离 USB-TTL 模块，插拔后点 Refresh 刷新。'; ...
-            '• Baud     : 串口波特率（bps），默认 115200，须与 APP/sfra.c 中 Config.BaudRate 一致。'; ...
-            '• Refresh  : 重新扫描电脑当前可用的串口列表。'; ...
-            '• Ping     : 向 DSP 发送握手指令 "P"，收到 "OK,SFRA" 说明链路与后台轮询正常。'; ...
+            '• Port         : 选择连接 F28335 SCI-A（GPIO35 TX / GPIO36 RX）的 COM 口。'; ...
+            '                 高压实测务必使用电气隔离 USB-TTL 模块，插拔后点 Refresh 刷新。'; ...
+            '• Baud         : 串口波特率（bps），默认 115200，须与 power_config.h 中配置一致。'; ...
+            '• Refresh      : 重新扫描电脑当前可用的串口列表。'; ...
+            '• Test Connect : 发送握手指令 "P" 检测连接，收到 "OK,SFRA" 说明串口与 DSP 后台正常。'; ...
             ''; ...
-            '================ 2. Sweep Parameters 扫频参数区 ================'; ...
-            '• Preset   : 6 套内置环路预设模板，切换后自动填充以下参数：'; ...
-            '             - self_lpf   : 无功率一阶低通自环校验 (fs=50 kHz)'; ...
-            '             - boost_gid  : Boost 对象 G_id(s)=I_L/D (fs=50 kHz)'; ...
-            '             - boost_ti   : Boost 电流内环开环增益 T_i(s) (fs=50 kHz)'; ...
-            '             - boost_tv75 : Boost V_75 电压中环开环增益 T_v75(s) (fs=5 kHz)'; ...
-            '             - inv_ti     : 逆变电流内环开环增益 T_i_inv(s) (fs=50 kHz，50Hz 20ms对齐)'; ...
-            '             - inv_tv     : 逆变电压外环开环增益 T_v_inv(s) (fs=50 kHz，50Hz 20ms对齐)'; ...
-            '• fs (Hz)  : 【关键】SFRA 探针实际执行频率（控制频率，不是 PWM 开关频率！）。'; ...
-            '             本工程 Boost 电流环/逆变环填 50000；Boost V_75 中环(10分频)填 5000。'; ...
-            '             若填成开关频率 150000，Bode 图横坐标频率会整体错位 3 倍。'; ...
-            '• fStart   : 扫频起始频率（Hz），须 > 0 且 < fStop。'; ...
-            '• fStop    : 扫频截止频率（Hz），受奈奎斯特采样定理限制，必须满足 fStop < 0.49 * fs。'; ...
-            '             例：fs=50000 时上限 < 24500 Hz，工程常用 5000 ~ 15000 Hz。'; ...
-            '• Pts / Dec: 每十倍频（如 10→100 Hz）的扫频点数，推荐 15 ~ 25（越大曲线越密、耗时越长）。'; ...
-            '• Amp      : 注入正弦扰动的峰值幅值，单位与注入点物理量一致：'; ...
-            '             - 占空比(boost_gid): 0.005 ~ 0.02'; ...
-            '             - 电流环(boost_ti/inv_ti): 0.05 ~ 0.3 A'; ...
-            '             - V_75 中环(boost_tv75): 0.5 ~ 2.0 V'; ...
-            '             - 逆变外环(inv_tv): 3 ~ 8 V'; ...
-            '             DSP 端 sfra_controller.Config.MaxAmp 会执行最终安全硬限幅。'; ...
+            '================ 2. Sweep Parameters 扫频参数与自定义预设区 ================'; ...
+            '• Saved / Del  : 加载或删除已保存在 sfra/matlab/user_presets.json 中的自定义预设。'; ...
+            '                 默认停在 (Custom / Unsaved)，不保存预设也可直接改名开扫！'; ...
+            '• Name / Save  : 自由输入本次测量名称（如 boost_gid_24V、inv_tv_50Hz），自动用于'; ...
+            '                 图表标题与手动保存文件名；需要复用时点 Save 保存（同名覆盖、新名新增）。'; ...
+            '• Mode         : 测量类型：'; ...
+            '                 - plant       : 被控对象（如 G_id / G_vi），不标裕度虚线、启用削波自检'; ...
+            '                 - open_loop   : 开环环路增益 T(s)，自动计算并标注 fc / PM / GM'; ...
+            '                 - closed_loop : 闭环响应 T_cl(s)'; ...
+            '• Line Sync    : 工频干扰抑制策略：'; ...
+            '                 - None         : 常规整周期对数扫频'; ...
+            '                 - Avoid 100 Hz : Boost 带载时避开 100/200/300 Hz 纹波频点'; ...
+            '                 - Align 50 Hz  : 逆变带 50 Hz 基波时强制 20 ms 整周期对齐并避开奇次谐波'; ...
+            '• fs (Hz)      : 【关键】SFRA 探针实际执行频率（控制频率，不是 PWM 开关频率！）。'; ...
+            '                 本工程 Boost 电流环/逆变环填 50000；Boost V_75 中环(10分频)填 5000。'; ...
+            '• fStart/fStop : 扫频起止频率（Hz），受奈奎斯特限制必须满足 0 < fStart < fStop < 0.49*fs。'; ...
+            '• Pts / Dec    : 每十倍频扫频点数，推荐 15 ~ 25。'; ...
+            '• Amp          : 注入正弦峰值幅值（占空比 0.005~0.02、电流 0.05~0.3 A、V_75 0.5~2 V、'; ...
+            '                 逆变电压 3~8 V），DSP 端 POWER_CFG_SFRA_MAX_AMP 做最终安全硬限幅。'; ...
             ''; ...
             '================ 3. Run Control 启停控制区 ================'; ...
-            '• Start Sweep : 联机扫频。自动先 Ping 握手，再逐频点测量并实时绘制右侧 Bode 图。'; ...
-            '• Stop (S)    : 急停按钮。立即向 DSP 发送 "S" 撤销扰动；已测完频点仍保留可保存。'; ...
-            '• Offline Demo: 无硬件离线演示。按当前界面参数在本地模拟 F28335 单精度内核跑一阶低通。'; ...
-            '• Help (?)    : 打开本说明窗口。'; ...
+            '• Start Sweep  : 自动先做 Test Connect 握手，再逐频点测量并实时绘制右侧 Bode 图。'; ...
+            '• Stop (S)     : 急停按钮，立即向 DSP 发送 "S" 撤销扰动；已测频点仍保留可保存。'; ...
+            '• Offline Demo : 无硬件演示，按当前 Mode/fs 在本地模拟 F28335 单精度内核扫频。'; ...
+            '• Help (?)     : 打开本中文说明窗口。'; ...
             ''; ...
-            '================ 4. Manual Save 手动保存区 ================'; ...
-            '• 本上位机绝不自动写盘，扫频满意后再点击按钮保存：'; ...
-            '  - Save Data (.mat/.csv) : 弹窗选择路径导出 .mat（附带同名 .csv）或仅导出 .csv。'; ...
-            '  - Save PNG              : 导出 200 DPI 纯净双子图 Bode 图片（不含左侧控制面板）。'; ...
+            '================ 4. Manual Save 手动保存区（绝不自动保存） ================'; ...
+            '• Save Data    : 弹窗手动导出 .mat（附带同名 .csv）或仅 .csv，文件名自动带 Name。'; ...
+            '• Save PNG     : 导出 200 DPI 纯净双子图 Bode 图片（不含左侧控制面板）。'; ...
             ''; ...
             '================ 5. Status & Margins 状态与裕度区 ================'; ...
-            '• 扫频中实时显示进度与当前频点幅相；结束后汇总开环稳定裕度：'; ...
-            '  - fc   : 0 dB 幅值穿越频率（Hz），反映环路响应带宽。'; ...
-            '  - PM   : 相位裕度（deg，180 + phase@fc），工程通常要求 >= 45 ~ 60 deg。'; ...
-            '  - f180 : -180 deg 相位穿越频率（Hz）。'; ...
-            '  - GM   : 增益裕度（dB，-mag@f180），工程通常要求 >= 6 ~ 10 dB。'; ...
-            '  - WARN: clipped : 激励可能触及限幅器发生削波失真，建议调小 Amp 后重测。' ...
+            '• fc / PM / f180 / GM：0 dB 穿越频率、相位裕度（建议 >=45~60 deg）、-180 deg 频率、'; ...
+            '  增益裕度（建议 >=6~10 dB）；WARN: clipped 表示激励可能触及限幅削波，请调小 Amp。' ...
         };
 
         uicontrol(app.helpFig, 'Style', 'edit', 'Max', 100, 'Min', 0, ...
@@ -580,6 +697,18 @@ function sfra_gui(exitOnClose)
 
     % ==================== UI 与绘图辅助函数 ====================
     function apply_cfg_to_ui(cfg)
+        set(hName,   'String', char(cfg.presetName));
+        mIdx = find(strcmpi(modeKeys, cfg.measureType), 1);
+        if isempty(mIdx), mIdx = 1; end
+        set(hMode, 'Value', mIdx);
+
+        lsIdx = 1;
+        if isfield(cfg, 'lineSyncMode')
+            found = find(strcmpi(lineSyncKeys, cfg.lineSyncMode), 1);
+            if ~isempty(found), lsIdx = found; end
+        end
+        set(hLineSync, 'Value', lsIdx);
+
         set(hBaud,   'String', num2str(cfg.baudRate));
         set(hFs,     'String', num2str(cfg.fs));
         set(hFStart, 'String', num2str(cfg.fStart));
@@ -590,7 +719,11 @@ function sfra_gui(exitOnClose)
 
     function [ok, cfg, errMsg] = read_cfg_from_ui()
         ok = false; errMsg = '';
-        cfg = app.cfg;
+        cfg = sfra_presets('default');
+        nameRaw = strtrim(get(hName, 'String'));
+        if isempty(nameRaw)
+            nameRaw = 'custom_sweep';
+        end
         baud   = str2double(get(hBaud, 'String'));
         fs     = str2double(get(hFs, 'String'));
         fStart = str2double(get(hFStart, 'String'));
@@ -606,12 +739,25 @@ function sfra_gui(exitOnClose)
             errMsg = 'Check ranges: fs > 0, 0 < fStart < fStop, pts >= 2, amp >= 0.';
             return;
         end
+
+        mKey  = modeKeys{get(hMode, 'Value')};
+        lsKey = lineSyncKeys{get(hLineSync, 'Value')};
+
+        cfg.presetName  = nameRaw;
+        cfg.measureType = mKey;
+        if strcmp(mKey, 'open_loop')
+            cfg.phaseWrapMode = 'neg360';
+        else
+            cfg.phaseWrapMode = 'pm180';
+        end
         cfg.baudRate  = baud;
         cfg.fs        = fs;
         cfg.fStart    = fStart;
         cfg.fStop     = fStop;
         cfg.ptsPerDec = round(pts);
         cfg.amp       = amp;
+        cfg = sfra_presets('apply_line_sync', cfg, lsKey);
+        cfg.titleEn   = sprintf('%s (%s, fs = %.0f Hz)', nameRaw, mKey, fs);
         ok = true;
     end
 
@@ -633,10 +779,14 @@ function sfra_gui(exitOnClose)
         if isRun
             state = 'off';
         end
-        set([hPort, hBtnRefresh, hBaud, hBtnPing, hPreset, ...
-             hFs, hFStart, hFStop, hPts, hAmp, hBtnStart, hBtnDemo], 'Enable', state);
+        set([hPort, hBtnRefresh, hBaud, hBtnTestConn, hSaved, hName, hBtnSavePreset, ...
+             hMode, hLineSync, hFs, hFStart, hFStop, hPts, hAmp, hBtnStart, hBtnDemo], 'Enable', state);
         if isRun
-            set([hBtnSaveData, hBtnSavePng], 'Enable', 'off');
+            set([hBtnDelPreset, hBtnSaveData, hBtnSavePng], 'Enable', 'off');
+        else
+            if get(hSaved, 'Value') > 1
+                set(hBtnDelPreset, 'Enable', 'on');
+            end
         end
     end
 
@@ -685,7 +835,7 @@ function sfra_gui(exitOnClose)
         set_status({sprintf('Progress: %d / %d (%.0f%%)', k, nPts, 100 * k / nPts), ...
                     sprintf('Freq = %.2f Hz | Mag = %.2f dB | Phase = %.1f deg', ...
                     plan.freq_Hz(k), mags(end), phs(end)), ...
-                    sprintf('Preset: %s (click Stop to abort)', cfg.presetName)});
+                    sprintf('Name: %s (click Stop to abort)', cfg.presetName)});
     end
 
     function render_final_bode(res, cfg, refModel)
@@ -762,19 +912,19 @@ function [subPlan, subRaw] = slice_completed(plan, raw, nDone)
                     'retries', raw.retries(1:nDone));
 end
 
-function [xi, xq, yi, yq] = sim_single_point_lpf(k1, k2, amp, settleN, measN, aLpf)
-% 按 APP/sfra.c 单精度增量旋转内核模拟单个频点的一阶低通响应。
+function [xi, xq, yi, yq] = sim_single_point(k1, k2, amp, settleN, measN, stepFn, initSt)
+% 按 APP/sfra.c 单精度增量旋转内核模拟单个频点响应。
     k1f = single(k1); k2f = single(k2); ampf = single(amp);
     s = single(0.0); c = single(1.0);
     sumXI = single(0.0); sumXQ = single(0.0);
     sumYI = single(0.0); sumYQ = single(0.0);
-    yState = 0.0;
+    st = initSt;
 
     for n = 1:(settleN + measN)
         xInj = double(ampf * s);
-        yState = yState + aLpf * (xInj - yState);
+        [yOut, st] = stepFn(xInj, st);
         if n > settleN
-            xf = single(xInj); yf = single(yState);
+            xf = single(xInj); yf = single(yOut);
             sumXI = sumXI + xf * c; sumXQ = sumXQ + xf * s;
             sumYI = sumYI + yf * c; sumYQ = sumYQ + yf * s;
         end
@@ -792,8 +942,25 @@ function [xi, xq, yi, yq] = sim_single_point_lpf(k1, k2, amp, settleN, measN, aL
     yq = double(sumYQ * invN);
 end
 
+function [y, st] = step_lpf_demo(x, st, a)
+    y = st + a * (x - st);
+    st = y;
+end
+
+function [b, a] = build_tustin_rhpz_demo(wi, wp, wz, Ts)
+    K = 2 / Ts;
+    den0 = K * (1 + K / wp);
+    b = [wi * (1 - K / wz), wi * 2, wi * (1 + K / wz)] / den0;
+    a = [1.0, (-2 * K * K / wp) / den0, (-K * (1 - K / wp)) / den0];
+end
+
+function [y, st] = step_iir2_demo(x, st, b, a)
+    y = b(1)*x + b(2)*st(1) + b(3)*st(2) - a(2)*st(3) - a(3)*st(4);
+    st = [x; st(1); y; st(3)];
+end
+
 function resultsDir = ensure_results_dir()
-% 返回并按需创建默认结果目录 matlab/sfra/results/。
+% 返回并按需创建默认结果目录 sfra/matlab/results/。
     scriptDir  = fileparts(mfilename('fullpath'));
     resultsDir = fullfile(scriptDir, 'results');
     if ~exist(resultsDir, 'dir')

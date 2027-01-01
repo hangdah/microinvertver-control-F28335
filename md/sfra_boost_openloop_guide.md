@@ -3,7 +3,7 @@
 本文档提供一份**最简、直接粘代码即可上板试验**的操作手册：在 Boost 单级开环稳态下，先粘贴 3 行代码测出电感电流对象 $G_{id}(s)$，再替换其中 1 行测出电压-电流对象 $G_{vi}(s)$，测完直接删除还原。
 
 > **关联文档**：完整 SFRA 架构、串口协议与全环路测法见 [sfra.md](./sfra.md)；控制架构见 [Control.md](./Control.md)；硬件引脚见 [HW.md](./HW.md)。
-> **对应上位机**：[matlab/sfra/launch_sfra_gui.bat](../matlab/sfra/launch_sfra_gui.bat)（双击直接打开 GUI，不自动保存，点击按钮手动保存）。
+> **对应上位机**：HTML 网页版 [sfra/html/launch_sfra_web.bat](../sfra/html/launch_sfra_web.bat) 或 MATLAB GUI 版 [sfra/matlab/launch_sfra_gui.bat](../sfra/matlab/launch_sfra_gui.bat)（均支持双击直接打开、手动按钮保存）。
 
 ---
 
@@ -80,13 +80,14 @@ if (GetSFRAHandle()->State.Running != 0U)
 ### 4.2 上板操作
 
 1. 在 CCS 中编译并烧录程序。
-2. **先不通功率电验证串口**：仅给控制板上电，双击 [launch_sfra_gui.bat](../matlab/sfra/launch_sfra_gui.bat) 打开上位机，选好 COM 口点 **`Ping`**，确认提示 `Connected (COMx OK,SFRA)`。
+2. **先不通功率电验证串口**：仅给控制板上电，双击 [sfra/html/launch_sfra_web.bat](../sfra/html/launch_sfra_web.bat)（或 [sfra/matlab/launch_sfra_gui.bat](../sfra/matlab/launch_sfra_gui.bat)）打开上位机，连接对应 COM 口点 **`Test Connect`**，确认收到 `OK,SFRA`。
 3. **起机进开环稳态**：给 Boost 加上低压限流直流电，按 `KEY1`（或在 CCS 置 `microinverter_stateM.State.RunEnable = 1`），确认状态机进入 `MICRO_STATE_RUN` 且 `V_75`、`I_L` 稳定。
 4. **设置上位机参数并开始扫频**：
 
 | 参数项 | 推荐填值 | 说明 |
 | --- | --- | --- |
-| `Preset` | `boost_gid` | 自动填充 `fs = 50000` |
+| `Name` | `boost_gid`（自由命名） | 自动用于图标题与导出文件名，可按需点 `Save` 存成预设 |
+| `Mode` | `plant` | 对象测量模式 |
 | `fs (Hz)` | **`50000`** | SEQ1 控制中断频率（**不是** 150 kHz 开关频率） |
 | `fStart (Hz)` | `50` | 起始频率 |
 | `fStop (Hz)` | `10000` | 截止频率（须 `< 0.49 * fs`） |
@@ -121,7 +122,8 @@ if (GetSFRAHandle()->State.Running != 0U)
 
 | 参数项 | 推荐填值 | 说明 |
 | --- | --- | --- |
-| `Preset` | `boost_gid` | 沿用即可（确保 `measureType` 按对象绘制） |
+| `Name` | `boost_gvi`（自由命名） | 自动用于图标题与导出文件名 |
+| `Mode` | `plant` | 对象测量模式 |
 | `fs (Hz)` | **`50000`** | 探针仍在 50 kHz SEQ1 中断内 |
 | `fStart (Hz)` | `10` 或 `20` | 向下延展以看清 Boost 低频主极点 |
 | `fStop (Hz)` | `5000` 或 `10000` | 足以覆盖右半平面零点（RHPZ）频段 |
@@ -148,7 +150,7 @@ if (GetSFRAHandle()->State.Running != 0U)
 
 | 现象 | 常见原因 | 处理办法 |
 | --- | --- | --- |
-| 点 `Ping` 无响应 | TX/RX 接反；`SFRA_ENABLE` 为 0；`SFRA_BACKGROUND()` 未加进主循环 | 对调 GPIO35/36 接线；确认已重新编译烧录 |
+| 点 `Test Connect` 无响应 | TX/RX 接反；`POWER_CFG_SFRA_ENABLE` 为 0；未重新烧录 | 对调 GPIO35/36 接线；确认已重新编译烧录 |
 | 开始扫频后频繁超时或报格式错 | `SFRA_BACKGROUND()` 误放在 5 ms 节拍内导致 16 字节 RX FIFO 溢出 | 确保 `SFRA_BACKGROUND()` 在 `main.c` 的 `for(;;)` 顶层无节拍门控调用 |
 | Bode 曲线毛刺多、相位乱跳 | `Amp` 太小被开关噪声淹没，或负载过轻信噪比不足 | 逐步增大 `Amp`（如 `0.005 → 0.01 → 0.015`），观察示波器纹波达稳态值 2%~5% |
 | 测 $G_{vi}$ 时幅值极低且全频段乱跳 | 电子负载误用了 CV 恒压模式钳死了 `V_75` | 切换为纯阻性负载或电子负载 CR 恒阻模式 |
