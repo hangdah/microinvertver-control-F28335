@@ -3,8 +3,8 @@
 本文档规划基于 **TMS320F28335** 微型逆变器工程的 **最简 SFRA（Software Frequency Response Analyzer）** 实现方案，涵盖 **整体架构与 DSP 少计算原则**、**正交解调数学原理**、**DSP 端模块设计**、**SCI-A 串口通信协议**、**MATLAB 上位机架构蓝图** 以及 **Bode 图实战测量步骤（如何挂载、如何插入探针、如何获取与校验数据）**。
 
 > **关联文档**：控制架构与中断调度见 [Control.md](./Control.md)；硬件外设与引脚映射见 [HW.md](./HW.md)；实测记录见 [Test_Result.md](./Test_Result.md)。
-> **对应源码**：[APP/sfra.c](../APP/sfra.c)、[APP/APP_Libraries/sfra.h](../APP/APP_Libraries/sfra.h)、[APP/sci.c](../APP/sci.c)、[APP/APP_Libraries/sci.h](../APP/APP_Libraries/sci.h)、[matlab/sfra/](../matlab/sfra/)。
-> **当前状态**：SFRA/SCI DSP 端驱动（默认 `SFRA_ENABLE = 0U`）与 MATLAB 上位机代码（[matlab/sfra/](../matlab/sfra/)）均已落地，**当前阶段未修改任何现有 C 主业务代码**（`main.c`、`power_app.c`、`power_bg.c`、`power_state.c`、`adc.c`、`dcdc_control.c`、`inverter_control.c` 均保持原样）。
+> **对应源码**：[APP/sfra.c](../APP/sfra.c)、[APP/APP_Libraries/sfra.h](../APP/APP_Libraries/sfra.h)、[APP/sci.c](../APP/sci.c)、[APP/APP_Libraries/sci.h](../APP/APP_Libraries/sci.h)、[APP/APP_Libraries/power_config.h](../APP/APP_Libraries/power_config.h)、[matlab/sfra/](../matlab/sfra/)。
+> **当前状态**：SCI/SFRA 配置已集中至 `power_config.h` 第 7 节（默认 `POWER_CFG_SFRA_ENABLE = 0U` 零开销），基础初始化（`power_app.c`）、后台全速任务（`power_bg.c` → `PowerBg_SFRATask()`）与停机/急停联锁（`power_state.c`）均已接入，未接入任何闭环探针；实操手册见 [sfra_boost_openloop_guide.md](./sfra_boost_openloop_guide.md)。
 
 ---
 
@@ -131,7 +131,7 @@ stateDiagram-v2
 ```
 
 - **单向无锁交接**：后台先置 `Running = 0`，完成 `FreqId / Amp / OneMinusCos / SinStep / SettleSamples / MeasureSamples` 与累加器清零后，最后一条指令才置 `Running = 1`；ISR 计满 `measN` 后先清 `Running = 0` 再置 `Done = 1`，后台见到 `Done == 1` 时 ISR 已彻底停止读写累加器，无需关中断即可保证数据一致性。
-- **后续参数集中化说明**：当前为遵守“不修改现有主代码”原则，未改动 `power_config.h`。待后续正式并入主流程联调时，可将 `SFRA_ENABLE`、`BaudRate`、`MaxAmp` 统一归口至 `APP/APP_Libraries/power_config.h`（如 `POWER_CFG_SFRA_*`）。
+- **参数集中管理**：SCI 与 SFRA 的开关、波特率、`LSPCLK` 与 `MaxAmp` 均已统一归口至 [APP/APP_Libraries/power_config.h](../APP/APP_Libraries/power_config.h) 第 7 节（`POWER_CFG_SCI_*` / `POWER_CFG_SFRA_*`）。
 
 ---
 

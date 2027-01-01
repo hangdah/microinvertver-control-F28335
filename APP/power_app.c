@@ -10,6 +10,8 @@
 #include "adc.h"
 #include "timer1.h"
 #include "led.h"
+#include "sci.h"
+#include "sfra.h"
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
 #include <stdint.h>
@@ -25,7 +27,7 @@ static void MCU_Init(void);
 static void Interrupt_Init(void);
 
 /**
- * @brief 初始化系统、三个功率级、DC-DC/逆变闭环控制模块、ADC 和 Timer1，并保持输出封锁。
+ * @brief 初始化系统、三个功率级、DC-DC/逆变闭环控制模块、ADC、Timer1 及 SCI/SFRA，并保持输出封锁。
  * @return 无。
  */
 void PowerApp_Init(void)
@@ -58,6 +60,13 @@ void PowerApp_Init(void)
     EPWM1_ADCTrigger_Init();                                    // 配置 ePWM1 零点 SOCA 触发 SEQ1，时基仍冻结。
     EPWM3_ADCTrigger_Init();                                    // 配置 ePWM3 峰值 SOCB 触发 SEQ2，时基仍冻结。
     Timer1_Init(POWER_CFG_CPU_FREQ_MHZ, POWER_CFG_TIMER1_PERIOD_US);
+
+#if SFRA_ENABLE
+    SFRA_INIT();                                                // 清零 SFRA 状态并按 POWER_CFG_SFRA_BAUDRATE 初始化 SCI-A。
+#elif SCI_COMM_ENABLE
+    SCIA_Init(SCIA_DEFAULT_BAUD);                               // SFRA 关闭时独立初始化 SCI-A（GPIO35/36）与波形调试对象。
+    SCIA_Debug_Init(&SCIA_Debug_1, SCIA_DEBUG_UPDATE_DIV);
+#endif
 }
 
 /**

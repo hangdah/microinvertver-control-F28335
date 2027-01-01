@@ -143,4 +143,17 @@
 #define POWER_CFG_STATE_RAMP_LLC_TICKS          100U                // LLC 降频软启动拍数（0.5 s）
 #define POWER_CFG_STATE_RAMP_INV_TICKS          200U                // 逆变幅值软启动拍数（1.0 s）
 
+/* ============================================================================
+ * 7. SCI-A 串口通信与轻量 SFRA 扫频配置参数
+ *    注：POWER_CFG_SFRA_ENABLE = 0U 时，SFRA 全部宏零开销展开；开启时依赖 SCI 使能
+ * ============================================================================ */
+#define POWER_CFG_SCI_COMM_ENABLE               1U                  // 1：编译并启用 SCI-A 串口驱动（GPIO35 TX / GPIO36 RX）；0：关闭
+#define POWER_CFG_SCI_LSPCLK_HZ                 37500000UL          // 低速外设时钟 LSPCLK，Hz（150 MHz / 4，LOSPCP = 2）
+#define POWER_CFG_SCI_DEFAULT_BAUD              115200UL            // SCI-A 默认通信波特率，bps
+#define POWER_CFG_SCI_DEBUG_UPDATE_DIV          400U                // SCI 波形调试默认采集分频系数
+
+#define POWER_CFG_SFRA_ENABLE                   0U                  // 1：启用轻量 SFRA 扫频；0：零开销关闭
+#define POWER_CFG_SFRA_BAUDRATE                 POWER_CFG_SCI_DEFAULT_BAUD  // SFRA 使用的 SCI-A 波特率，bps
+#define POWER_CFG_SFRA_MAX_AMP                  0.03f               // SFRA 注入正弦幅值安全硬上限（按当前注入点物理量纲调整）
+
 #endif /* APP_APP_LIBRARIES_POWER_CONFIG_H_ */

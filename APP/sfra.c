@@ -15,12 +15,12 @@
 #define SFRA_ERR_STEP               2U                          // 错误码 2：旋转步进系数 k1/k2 超出有效范围
 #define SFRA_ERR_MEASN              3U                          // 错误码 3：积分拍数 measN 为 0
 
-// 静态句柄；接入具体环路前须按被测物理量调整 MaxAmp（默认 0.05 对应占空比/调制度小信号）。
+// 默认值统一来自 power_config.h；接入具体环路前须按注入点物理量调整 POWER_CFG_SFRA_MAX_AMP。
 static SFRAController sfra_controller =
 {
     {
-        SCIA_DEFAULT_BAUD,                                      // 默认 115200 bps
-        0.05f                                                   // 默认安全幅值上限，按待测环路修改
+        POWER_CFG_SFRA_BAUDRATE,                                // 默认 SCI-A 波特率，bps
+        POWER_CFG_SFRA_MAX_AMP                                  // 默认安全幅值硬上限
     },
     {0}
 };

@@ -1,6 +1,6 @@
 /**
  * @file    power_bg.c
- * @brief   整机 5 ms 后台非实时任务实现：3x3 矩阵键盘事件分发与 LED3～LED5 状态指示。
+ * @brief   整机后台非实时任务统一调度实现：全速 SFRA 串口任务 + 5 ms 周期按键与状态灯任务。
  * @author  dah
  */
 
@@ -8,6 +8,7 @@
 #include "timer1.h"
 #include "key.h"
 #include "led.h"
+#include "sfra.h"
 #include "power_state.h"
 #include "adc_sample.h"
 
@@ -19,8 +20,9 @@
 
 static Uint16 power_bg_led_ticks = 0U;              // 5 ms 后台状态灯闪烁计数。
 
-static void PowerBg_HandleKey(Uint16 key);
-static void PowerBg_UpdateStatusLed(const MicroinverterStateMController *p);
+static void PowerBg_SFRATask(void);
+static void PowerBg_KeyTask(void);
+static void PowerBg_LedTask(void);
 
 /**
  * @brief 初始化 3x3 矩阵键盘 GPIO 并清零状态灯闪烁节拍计数。
@@ -33,29 +35,48 @@ void PowerBg_Init(void)
 }
 
 /**
- * @brief 执行 5 ms 后台非实时任务：消费 Timer1 节拍，扫描矩阵键盘并刷新 LED3～LED5 状态指示。
+ * @brief 后台非实时任务统一调度入口：先全速调度无门控任务，再按 5 ms 节拍调度周期任务。
  * @return 无。
  */
 void PowerBg_Task(void)
 {
+    // 1. 全速非阻塞任务（不受 5 ms 节拍限制，防止 SCI-A 16 字节接收 FIFO 溢出）。
+    PowerBg_SFRATask();
+
+    // 2. 5 ms 周期任务（等待 Timer1 发布节拍）。
     if (Timer1_ConsumeTick() == 0U)
     {
         return;
     }
 
-    PowerBg_HandleKey(Key_ScanTick());
-    PowerBg_UpdateStatusLed(GetMicroinverterStateMHandle());
+    PowerBg_KeyTask();
+    PowerBg_LedTask();
 }
 
 /**
- * @brief 处理矩阵键盘单次按下事件（KEY1 启动、KEY2 急停锁定、KEY3 复位重校准）。
- * @param[in] key Key_ScanTick() 上报的单次按下键值。
+ * @brief 全速 SFRA 串口后台任务：非阻塞解析上位机指令并回传单频点结果（关闭时零开销）。
  * @return 无。
  */
-static void PowerBg_HandleKey(Uint16 key)
+static void PowerBg_SFRATask(void)
 {
-    MicroinverterStateMController *stateM = GetMicroinverterStateMHandle();
+    SFRA_BACKGROUND();
+}
 
+/**
+ * @brief 5 ms 矩阵键盘任务：非阻塞扫描消抖并分发启动（KEY1）、急停锁定（KEY2）和复位重校（KEY3）。
+ * @return 无。
+ */
+static void PowerBg_KeyTask(void)
+{
+    Uint16 key = Key_ScanTick();
+    MicroinverterStateMController *stateM;
+
+    if (key == KEY_UNPRESS)
+    {
+        return;
+    }
+
+    stateM = GetMicroinverterStateMHandle();
     switch (key)
     {
         case KEY1_PRESS:
@@ -73,12 +94,12 @@ static void PowerBg_HandleKey(Uint16 key)
 }
 
 /**
- * @brief 按整机状态刷新 LED3～LED5 指示灯，不占用测中断耗时用的 LED1/LED2。
- * @param[in] p 整机状态机句柄，读取当前状态与运行许可。
+ * @brief 5 ms 状态灯任务：按整机状态与校准故障刷新 LED3～LED5，不占用测中断耗时用的 LED1/LED2。
  * @return 无。
  */
-static void PowerBg_UpdateStatusLed(const MicroinverterStateMController *p)
+static void PowerBg_LedTask(void)
 {
+    const MicroinverterStateMController *p = GetMicroinverterStateMHandle();
     MicroinverterState state = p->State.StateM;
     Uint16 calibFault = GetADCZeroCalibHandle()->State.FaultMask;
 

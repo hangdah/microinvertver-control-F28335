@@ -9,16 +9,17 @@
 
 #include "DSP2833x_Device.h"
 #include "DSP2833x_Examples.h"
+#include "power_config.h"
 
 #ifndef SCI_COMM_ENABLE
-#define SCI_COMM_ENABLE         1U
+#define SCI_COMM_ENABLE         POWER_CFG_SCI_COMM_ENABLE
 #endif
 
 #if SCI_COMM_ENABLE
 
-#define SCIA_LSPCLK_HZ          37500000UL      // 低速外设时钟 LSPCLK = 150 MHz / 4（LOSPCP = 2）
-#define SCIA_DEFAULT_BAUD       115200UL        // 默认串口波特率，bps
-#define SCIA_DEBUG_UPDATE_DIV   400U            // 波形调试默认分频系数
+#define SCIA_LSPCLK_HZ          POWER_CFG_SCI_LSPCLK_HZ         // 低速外设时钟 LSPCLK，统一来自 power_config.h
+#define SCIA_DEFAULT_BAUD       POWER_CFG_SCI_DEFAULT_BAUD      // 默认串口波特率，统一来自 power_config.h
+#define SCIA_DEBUG_UPDATE_DIV   POWER_CFG_SCI_DEBUG_UPDATE_DIV  // 波形调试默认分频系数，统一来自 power_config.h
 
 /**
  * @brief SCI 波形调试数据对象（与 SFRA 互斥使用，避免同一串口输出帧混杂）。

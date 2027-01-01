@@ -6,21 +6,17 @@
  * @note
  * ========================== 快速接入指南（详见 md/sfra.md） ==========================
  *
- * 【第 1 步】开启编译开关（平时保持 0U，零代码/零 RAM/零中断开销）
- *   将下方 SFRA_ENABLE 改为 1U（或保留 0U，在 CCS 预定义宏中设置 SFRA_ENABLE=1）。
- *   开启时依赖 sci.h 中的 SCI_COMM_ENABLE == 1U，使用 SCI-A（GPIO35 TX / GPIO36 RX）。
+ * 【第 1 步】开启编译开关（平时在 power_config.h 保持 POWER_CFG_SFRA_ENABLE = 0U，零开销）
+ *   将 power_config.h 中的 POWER_CFG_SFRA_ENABLE 改为 1U（或在 CCS 预定义宏中设置 SFRA_ENABLE=1）。
+ *   开启时依赖 POWER_CFG_SCI_COMM_ENABLE == 1U，使用 SCI-A（GPIO35 TX / GPIO36 RX）。
  *
- * 【第 2 步】挂载初始化、后台与停机联锁（各 1 行，SFRA_ENABLE=0 时自动展开为空）
- *   1) 在 APP/power_app.c 的 PowerApp_Init() 中加入：
- *        #include "sfra.h"
- *        SFRA_INIT();              // 清零状态并按 Config.BaudRate 初始化 SCI-A
- *   2) 在 main.c 主循环中（或 APP/power_bg.c 的 PowerBg_Task() 的 Timer1_ConsumeTick 之前）加入：
- *        SFRA_BACKGROUND();        // 必须全速非阻塞轮询，防止 16 字节 RX FIFO 在 5 ms 节拍下溢出
- *   3) 在 APP/power_state.c 的 StateMDisableAll() 与 Microinverter_StateM_EmergencyStop() 中加入：
- *        SFRA_STOP();              // 停机/急停时立即撤销扰动注入
+ * 【第 2 步】基础初始化、后台轮询与停机联锁（已接入主流程，SFRA_ENABLE=0 时自动展开为空）
+ *   1) APP/power_app.c 的 PowerApp_Init() 已接入 SFRA_INIT()（SFRA 关闭时自动初始化 SCI-A）；
+ *   2) APP/power_bg.c 的 PowerBg_Task() 已接入全速 PowerBg_SFRATask()（位于 5 ms 节拍门控之前），防止 RX FIFO 溢出；
+ *   3) APP/power_state.c 的 StateMDisableAll() 与急停入口已接入 SFRA_STOP()。
  *
  * 【第 3 步】在待测环路插入 2 行探针（同一时刻全工程仅挂载 1 个位置）
- *   先按注入点物理量设置 sfra.c 中的 Config.MaxAmp（安全幅值硬上限），再在目标 ISR 内配对调用：
+ *   先按注入点物理量调整 power_config.h 中的 POWER_CFG_SFRA_MAX_AMP（安全幅值硬上限），再在目标 ISR 内配对调用：
  *   SFRA_INJECT(val) 在当前拍叠加扰动；SFRA_COLLECT(x, y) 用同拍相位累加并推进步进。
  *
  *   示例 A：Boost 开环对象 G_id(s) = I_L / D（APP/dcdc_control.c，fs = 50 kHz）
@@ -66,11 +62,12 @@
 #define APP_APP_LIBRARIES_SFRA_H_
 
 #include "DSP2833x_Device.h"
+#include "power_config.h"
 #include "sci.h"
 
-/* 1U：编译并启用轻量扫频模块；0U：完全不编译，业务代码中的探针宏零开销展开。 */
+/* 1U：编译并启用轻量扫频模块；0U：完全不编译，业务代码中的探针宏零开销展开。默认来自 power_config.h。 */
 #ifndef SFRA_ENABLE
-#define SFRA_ENABLE                 0U
+#define SFRA_ENABLE                 POWER_CFG_SFRA_ENABLE
 #endif
 
 #if SFRA_ENABLE

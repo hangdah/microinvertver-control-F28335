@@ -1,6 +1,6 @@
 /**
  * @file    power_bg.h
- * @brief   整机 5 ms 后台非实时任务模块接口声明（矩阵键盘扫描与 LED3～LED5 状态指示）。
+ * @brief   整机后台非实时任务统一调度模块接口声明（全速 SFRA 轮询 + 5 ms 按键扫描与 LED 状态指示）。
  * @author  dah
  */
 
@@ -15,9 +15,9 @@
 void PowerBg_Init(void);
 
 /**
- * @brief 执行 5 ms 后台非实时任务：扫描 3x3 矩阵键盘并刷新 LED3～LED5 状态指示。
+ * @brief 后台非实时任务统一调度入口：先执行全速任务（SFRA 串口服务），再按 5 ms 节拍执行按键与状态灯任务。
  * @return 无。
- * @note  在主循环中持续调用，仅在消费 Timer1 5 ms 节拍后执行，不阻塞高频中断。
+ * @note  在 main() 主循环中持续调用，不阻塞高频中断。
  */
 void PowerBg_Task(void);
 

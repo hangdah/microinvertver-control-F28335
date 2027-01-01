@@ -11,6 +11,7 @@
 #include "dcdc_drive.h"
 #include "inverter_drive.h"
 #include "inverter_control.h"
+#include "sfra.h"
 #include <string.h>
 
 // 三级共用一份整机状态。Config 保存软启动模式和时间参数，State 记录运行进度。
@@ -178,6 +179,7 @@ void Microinverter_StateM_EmergencyStop(MicroinverterStateMController *p)
     EPwm4Regs.TZFRC.bit.OST = 1;
     EDIS;
 
+    SFRA_STOP();                                                // 急停时立即撤销 SFRA 正弦扰动注入。
     p->State.RunEnable = 0U;
     p->State.ResetRequest = 0U;
     p->State.StopRequest = 1U;
@@ -218,7 +220,8 @@ static void StateMDisableAll(MicroinverterStateMController *p)
 {
     Uint16 i;
 
-    // 先关闭闭环，防止 SEQ1/SEQ2 中断在封锁后把占空比或调制度写回。
+    // 先关闭闭环与 SFRA 注入，防止 SEQ1/SEQ2 中断在封锁后把占空比或调制度写回。
+    SFRA_STOP();
     DCDCControl_Disable(GetDCDCControlHandle());
     InverterControl_Disable(GetInverterControlHandle());
     // Boost 和 LLC 各占一路 ePWM，逆变桥的 ePWM3 和 ePWM4 由同一接口封锁。
