@@ -70,7 +70,7 @@ main.c                       程序入口
 └─ APP/power_bg.c            5 ms 后台非实时任务（矩阵键盘扫描与 LED3～LED5 状态指示）
 APP/epwm.c                   底层 ePWM 外设配置
 APP/APP_Libraries/           模块头文件、集中参数配置（power_config.h）与句柄定义
-DSP2833x_Librsries/          芯片支持代码、启动代码和链接文件
+Libraries/                   TI F28335 芯片支持包（include 头文件、source 驱动/汇编、cmd 链接脚本、lib 静态库）
 ```
 
 主流程依次调用 `PowerApp_Init()`、`PowerApp_Start()`，随后循环执行 `PowerBg_Task()`（5 ms 后台非实时任务：矩阵键盘扫描与 LED3～LED5 状态指示，不执行闭环控制或直接解除功率封锁）。各模块的对象名、获取接口和中断读写关系见[句柄结构](#句柄结构)。

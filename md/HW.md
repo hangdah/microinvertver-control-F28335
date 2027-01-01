@@ -3,7 +3,7 @@
 本文档基于当前工程源码与底层外设配置，整理 TMS320F28335 微型逆变器（**Boost + LLC + 单相全桥逆变 + LCL 滤波**）的主控资源、三级功率拓扑、PWM/ADC/保护引脚映射及待实测确认的硬件参数。
 
 > **关联文档**：软件架构、ADC 采样触发、中断、控制与软启动设计见 [Control.md](./Control.md)；实验测试记录见 [Test_Result.md](./Test_Result.md)。
-> **对应源码**：[main.c](../main.c)、[APP/power_app.c](../APP/power_app.c)、[APP/epwm.c](../APP/epwm.c)、[APP/dcdc_drive.c](../APP/dcdc_drive.c)、[APP/inverter_drive.c](../APP/inverter_drive.c)、[APP/adc.c](../APP/adc.c)、[APP/adc_sample.c](../APP/adc_sample.c)、[APP/led.c](../APP/led.c)、[APP/key.c](../APP/key.c)、[DSP2833x_Libraries/DSP2833x_SysCtrl.c](../DSP2833x_Libraries/DSP2833x_SysCtrl.c)、[DSP2833x_Libraries/DSP2833x_EPwm.c](../DSP2833x_Libraries/DSP2833x_EPwm.c)。
+> **对应源码**：[main.c](../main.c)、[APP/power_app.c](../APP/power_app.c)、[APP/epwm.c](../APP/epwm.c)、[APP/dcdc_drive.c](../APP/dcdc_drive.c)、[APP/inverter_drive.c](../APP/inverter_drive.c)、[APP/adc.c](../APP/adc.c)、[APP/adc_sample.c](../APP/adc_sample.c)、[APP/led.c](../APP/led.c)、[APP/key.c](../APP/key.c)、[Libraries/source/DSP2833x_SysCtrl.c](../Libraries/source/DSP2833x_SysCtrl.c)、[Libraries/source/DSP2833x_EPwm.c](../Libraries/source/DSP2833x_EPwm.c)。
 
 ---
 
@@ -18,7 +18,7 @@
 
 ### 1.2 系统时钟树配置
 
-底层时钟由 `InitSysCtrl()`（[DSP2833x_SysCtrl.c](../DSP2833x_Libraries/DSP2833x_SysCtrl.c)）和 [DSP2833x_Examples.h](../Libraries/DSP2833x_common/include/DSP2833x_Examples.h) 定义：
+底层时钟由 `InitSysCtrl()`（[DSP2833x_SysCtrl.c](../Libraries/source/DSP2833x_SysCtrl.c)）和 [DSP2833x_Examples.h](../Libraries/include/DSP2833x_Examples.h) 定义：
 
 ```text
 外部晶振 OSCCLK (30 MHz)

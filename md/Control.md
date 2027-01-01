@@ -37,7 +37,7 @@ main.c                          程序入口：PowerApp_Init() → PowerApp_Star
 APP/epwm.c                      底层 ePWM 寄存器初始化、全局时基控制与 ADC 触发配置
 APP/led.c                       板载 LED1~7 GPIO 初始化（LED1/LED2 用于 ISR 耗时示波器打点）
 APP/APP_Libraries/              各模块公开句柄结构体、枚举与函数声明
-DSP2833x_Libraries/             TI 器件支持库、系统时钟、ADC 校准与链接命令文件
+Libraries/                      TI F28335 器件支持包（include 头文件、source 驱动与启动汇编、cmd 链接脚本、lib 静态库）
 ```
 
 > **预留未接入主流程模块**：`APP/mppt.c`、`APP/dac.c`、`APP/sci.c`、`APP/exit.c`、`APP/timer0.c`。
