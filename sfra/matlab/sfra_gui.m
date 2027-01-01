@@ -18,7 +18,7 @@ function sfra_gui(exitOnClose)
     end
 
     modeKeys     = {'plant', 'open_loop', 'closed_loop'};
-    modeLabels   = {'plant (G_id / G_vi)', 'open_loop (T: fc/PM/GM)', 'closed_loop (T_cl)'};
+    modeLabels   = {'plant', 'openloop', 'closed loop'};
     lineSyncKeys = {'none', 'avoid100', 'align50'};
     lineSyncLbls = {'None', 'Avoid 100 Hz', 'Align 50 Hz (20 ms)'};
 
