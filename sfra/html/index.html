@@ -293,6 +293,29 @@
     padding: 2px 8px;
     white-space: nowrap;
   }
+  .plot-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .btn-snap {
+    height: 24px;
+    padding: 0 9px;
+    font-size: 11.5px;
+    border-radius: 5px;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    color: #475569;
+  }
+  .btn-snap.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+  }
+  .btn-snap.active:hover:not(:disabled) {
+    background: var(--primary-hover);
+  }
   .canvas-wrap {
     flex: 1;
     min-height: 0;
@@ -523,7 +546,10 @@
     <section class="plot-card">
       <div class="plot-header">
         <div id="plotTitle" class="plot-title">SFRA Bode Plot (Idle)</div>
-        <div id="hoverReadout" class="hover-readout">Hover plot to inspect point</div>
+        <div class="plot-tools">
+          <button id="btnSnap" class="btn-snap" title="Toggle cursor snap to measured points">Snap: OFF</button>
+          <div id="hoverReadout" class="hover-readout">Hover plot to inspect coordinates</div>
+        </div>
       </div>
       <div class="canvas-wrap">
         <canvas id="bodeCanvas"></canvas>
@@ -678,7 +704,7 @@
     logBox: el('logBox'), btnClearLog: el('btnClearLog'),
     mFc: el('mFc'), mPm: el('mPm'), mF180: el('mF180'), mGm: el('mGm'),
     progText: el('progText'), progPct: el('progPct'), progFill: el('progFill'),
-    plotTitle: el('plotTitle'), hoverReadout: el('hoverReadout'), canvas: el('bodeCanvas'),
+    plotTitle: el('plotTitle'), btnSnap: el('btnSnap'), hoverReadout: el('hoverReadout'), canvas: el('bodeCanvas'),
     btnHelp: el('btnHelp'), helpModal: el('helpModal'), btnCloseHelp: el('btnCloseHelp'), btnCloseHelpTop: el('btnCloseHelpTop')
   };
 
@@ -696,7 +722,8 @@
     lastCfg: null,
     lastRes: null,
     refModel: null,
-    hoverIdx: -1,
+    snapToPoint: false,
+    hover: null,
     plotLayout: null
   };
 
@@ -1217,7 +1244,7 @@
     const mapYPh  = p => phBox.y  + (1 - (p - phLo) / (phHi - phLo)) * phBox.h;
 
     if (!isExport) {
-      state.plotLayout = { magBox, phBox, logMin, logMax, mapX, mapYMag, mapYPh };
+      state.plotLayout = { magBox, phBox, logMin, logMax, magLo, magHi, phLo, phHi, mapX, mapYMag, mapYPh };
     }
 
     const drawGridAndAxes = (box, yLo, yHi, mapY, yLabel, showXLabels) => {
@@ -1440,32 +1467,73 @@
       ctx.fillText(it.label, legX + 36 * scale, y);
     });
 
-    // Interactive hover cursor
-    if (!isExport && res && state.hoverIdx >= 0 && state.hoverIdx < res.freq_Hz.length) {
-      const i = state.hoverIdx;
-      const hx = mapX(res.freq_Hz[i]);
-      const drawHoverLine = (box, yVal, mapY) => {
+    // Interactive free crosshair (vertical + horizontal lines + axis badges + curve interpolation)
+    if (!isExport && state.hover) {
+      const hv = state.hover;
+      const hx = hv.x;
+      const hy = hv.y;
+
+      const drawVLine = box => {
         inBox(box, () => {
-          ctx.setLineDash([3, 3]);
+          ctx.setLineDash([4, 3]);
           ctx.strokeStyle = '#334155';
           ctx.lineWidth = 1;
           ctx.beginPath(); ctx.moveTo(hx, box.y); ctx.lineTo(hx, box.y + box.h); ctx.stroke();
           ctx.setLineDash([]);
-          if (Number.isFinite(yVal)) {
-            const hy = mapY(yVal);
+        });
+      };
+      drawVLine(magBox);
+      drawVLine(phBox);
+
+      // Horizontal dashed line in active subplot
+      const activeBox = hv.panel === 'mag' ? magBox : phBox;
+      inBox(activeBox, () => {
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(activeBox.x, hy); ctx.lineTo(activeBox.x + activeBox.w, hy); ctx.stroke();
+        ctx.setLineDash([]);
+      });
+
+      // Interpolated markers on measured curve (if cursor frequency is within measured range)
+      if (hv.interp) {
+        const drawDot = (box, yVal, mapY) => {
+          if (!Number.isFinite(yVal)) return;
+          inBox(box, () => {
+            const cy = mapY(yVal);
             ctx.beginPath();
             ctx.fillStyle = '#0f172a';
-            ctx.arc(hx, hy, 5, 0, 2 * Math.PI);
+            ctx.arc(hx, cy, 4.5, 0, 2 * Math.PI);
             ctx.fill();
             ctx.beginPath();
             ctx.fillStyle = '#38bdf8';
-            ctx.arc(hx, hy, 2.5, 0, 2 * Math.PI);
+            ctx.arc(hx, cy, 2.2, 0, 2 * Math.PI);
             ctx.fill();
-          }
-        });
+          });
+        };
+        drawDot(magBox, hv.interp.mag_dB, mapYMag);
+        drawDot(phBox, hv.interp.phase_deg, mapYPh);
+      }
+
+      // Axis readout badges (frequency on X axis, value on Y axis)
+      const drawBadge = (cx, cy, text) => {
+        ctx.font = '600 10.5px Consolas, monospace';
+        const tw = ctx.measureText(text).width + 10;
+        const th = 16;
+        const bx = Math.min(Math.max(2, cx - tw / 2), W - tw - 2);
+        const by = Math.min(Math.max(2, cy - th / 2), H - th - 2);
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(bx, by, tw, th);
+        ctx.fillStyle = '#f8fafc';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, bx + tw / 2, by + th / 2);
       };
-      drawHoverLine(magBox, res.mag_dB[i], mapYMag);
-      drawHoverLine(phBox, res.phase_deg[i], mapYPh);
+
+      const freqLbl = hv.freq >= 1000 ? `${(hv.freq / 1000).toFixed(3)} kHz` : `${hv.freq.toFixed(1)} Hz`;
+      const yLbl = hv.panel === 'mag' ? `${hv.cursorYVal.toFixed(2)} dB` : `${hv.cursorYVal.toFixed(1)} deg`;
+      drawBadge(hx, phBox.y + phBox.h + 14, freqLbl);
+      drawBadge(activeBox.x - 32, hy, yLbl);
     }
 
     ctx.restore();
@@ -1608,7 +1676,7 @@
     state.stopRequested = false;
     state.lastCfg = cfg;
     state.lastRes = null;
-    state.hoverIdx = -1;
+    state.hover = null;
     setRunningUI(true);
     dom.connPill.textContent = 'Sweeping';
     dom.connPill.className = 'pill run';
@@ -1720,7 +1788,7 @@
     dom.btnClearRef.disabled = false;
     state.lastCfg = demoCfg;
     state.lastRes = null;
-    state.hoverIdx = -1;
+    state.hover = null;
     setRunningUI(true);
     dom.plotTitle.textContent = demoCfg.titleEn;
     log(`[DEMO] Running single-precision DSP simulator (${plan.pts.length} pts)...`);
@@ -1957,33 +2025,102 @@
   dom.btnCloseHelpTop.addEventListener('click', closeHelp);
   dom.helpModal.addEventListener('click', e => { if (e.target === dom.helpModal) closeHelp(); });
 
-  // Interactive hover crosshair on canvas
+  function interpCurveAtFreq(res, freq) {
+    if (!res || !res.freq_Hz || res.freq_Hz.length < 2) return null;
+    const fArr = res.freq_Hz;
+    if (freq < fArr[0] || freq > fArr[fArr.length - 1]) return null;
+    for (let i = 0; i < fArr.length - 1; i++) {
+      if (freq >= fArr[i] && freq <= fArr[i + 1]) {
+        const l1 = Math.log10(fArr[i]), l2 = Math.log10(fArr[i + 1]);
+        const a = (l2 > l1) ? (Math.log10(freq) - l1) / (l2 - l1) : 0;
+        return {
+          mag_dB: res.mag_dB[i] + a * (res.mag_dB[i + 1] - res.mag_dB[i]),
+          phase_deg: res.phase_deg[i] + a * (res.phase_deg[i + 1] - res.phase_deg[i])
+        };
+      }
+    }
+    return null;
+  }
+
+  dom.btnSnap.addEventListener('click', () => {
+    state.snapToPoint = !state.snapToPoint;
+    dom.btnSnap.textContent = state.snapToPoint ? 'Snap: ON' : 'Snap: OFF';
+    dom.btnSnap.classList.toggle('active', state.snapToPoint);
+    state.hover = null;
+    redraw();
+  });
+
+  // Interactive free / snap-to-point crosshair (vertical + horizontal) on canvas
   dom.canvas.addEventListener('mousemove', e => {
-    if (!state.lastRes || !state.lastRes.freq_Hz.length || !state.plotLayout) return;
+    if (!state.plotLayout) return;
     const rect = dom.canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
-    const { magBox, mapX } = state.plotLayout;
-    if (mx < magBox.x || mx > magBox.x + magBox.w) {
-      if (state.hoverIdx !== -1) { state.hoverIdx = -1; dom.hoverReadout.textContent = 'Hover plot to inspect point'; redraw(); }
+    const my = e.clientY - rect.top;
+    const { magBox, phBox, logMin, logMax, magLo, magHi, phLo, phHi, mapX, mapYMag, mapYPh } = state.plotLayout;
+
+    const inX = (mx >= magBox.x && mx <= magBox.x + magBox.w);
+    const inMag = inX && (my >= magBox.y && my <= magBox.y + magBox.h);
+    const inPh  = inX && (my >= phBox.y  && my <= phBox.y  + phBox.h);
+
+    if (!inMag && !inPh) {
+      if (state.hover) {
+        state.hover = null;
+        dom.hoverReadout.textContent = 'Hover plot to inspect coordinates';
+        redraw();
+      }
       return;
     }
-    let best = 0, bestDist = Infinity;
-    for (let i = 0; i < state.lastRes.freq_Hz.length; i++) {
-      const d = Math.abs(mapX(state.lastRes.freq_Hz[i]) - mx);
-      if (d < bestDist) { bestDist = d; best = i; }
-    }
-    if (best !== state.hoverIdx) {
-      state.hoverIdx = best;
+
+    const panel = inMag ? 'mag' : 'ph';
+
+    // Snap-to-measured-point mode (when Snap: ON and measured points exist)
+    if (state.snapToPoint && state.lastRes && state.lastRes.freq_Hz.length > 0) {
       const r = state.lastRes;
+      let best = 0, bestDist = Infinity;
+      for (let i = 0; i < r.freq_Hz.length; i++) {
+        const d = Math.abs(mapX(r.freq_Hz[i]) - mx);
+        if (d < bestDist) { bestDist = d; best = i; }
+      }
+      const freq = r.freq_Hz[best];
+      const magV = r.mag_dB[best];
+      const phV  = r.phase_deg[best];
+      const sx = mapX(freq);
+      const sy = inMag ? (Number.isFinite(magV) ? mapYMag(magV) : my) : (Number.isFinite(phV) ? mapYPh(phV) : my);
+      const cursorYVal = inMag ? magV : phV;
+
+      state.hover = {
+        x: sx, y: sy, freq, panel, cursorYVal,
+        interp: { mag_dB: magV, phase_deg: phV }
+      };
       dom.hoverReadout.textContent =
-        `f = ${r.freq_Hz[best].toFixed(2)} Hz | Mag = ${r.mag_dB[best].toFixed(2)} dB | Phase = ${r.phase_deg[best].toFixed(2)} deg | X_amp = ${r.X_amp[best].toPrecision(4)}`;
+        `Snap #${best + 1}: f = ${freq.toFixed(2)} Hz | Mag = ${magV.toFixed(2)} dB | Ph = ${phV.toFixed(1)} deg | X_amp = ${r.X_amp[best].toPrecision(4)}`;
       redraw();
+      return;
     }
+
+    // Free continuous crosshair mode
+    const logF = logMin + ((mx - magBox.x) / magBox.w) * (logMax - logMin);
+    const freq = Math.pow(10, logF);
+    const box = inMag ? magBox : phBox;
+    const yLo = inMag ? magLo : phLo;
+    const yHi = inMag ? magHi : phHi;
+    const cursorYVal = yHi - ((my - box.y) / box.h) * (yHi - yLo);
+    const interp = interpCurveAtFreq(state.lastRes, freq);
+
+    state.hover = { x: mx, y: my, freq, panel, cursorYVal, interp };
+
+    const yText = inMag ? `${cursorYVal.toFixed(2)} dB` : `${cursorYVal.toFixed(1)} deg`;
+    let readout = `Cursor: f = ${freq.toFixed(2)} Hz, Y = ${yText}`;
+    if (interp && Number.isFinite(interp.mag_dB) && Number.isFinite(interp.phase_deg)) {
+      readout += `  |  Curve: Mag = ${interp.mag_dB.toFixed(2)} dB, Ph = ${interp.phase_deg.toFixed(1)} deg`;
+    }
+    dom.hoverReadout.textContent = readout;
+    redraw();
   });
   dom.canvas.addEventListener('mouseleave', () => {
-    if (state.hoverIdx !== -1) {
-      state.hoverIdx = -1;
-      dom.hoverReadout.textContent = 'Hover plot to inspect point';
+    if (state.hover) {
+      state.hover = null;
+      dom.hoverReadout.textContent = 'Hover plot to inspect coordinates';
       redraw();
     }
   });
